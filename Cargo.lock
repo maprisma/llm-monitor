@@ -3229,7 +3229,7 @@ dependencies = [
 
 [[package]]
 name = "maprisma-llm-monitor"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "libcosmic",
  "maprisma-kit",

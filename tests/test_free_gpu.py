@@ -112,6 +112,28 @@ class FreeGpu(unittest.TestCase):
         self.assertIn("Could not stop: LM Studio", body)
 
 
+    def test_the_app_translates_the_notification(self):
+        """With MAPRISMA_NOTIFY (set by the app) the app itself is asked to show the
+        notification in the interface language; notify-send only as fallback."""
+        app = os.path.join(self.dir, "app")
+        with open(app, "w") as handle:
+            handle.write('#!/bin/sh\nprintf "%s\\n" "$@" > "$STUB_DIR/app.args"\n')
+        os.chmod(app, 0o755)
+        full = {"PATH": f"{self.dir}:/usr/bin:/bin", "HOME": self.dir, "STUB_DIR": self.dir,
+                "MAPRISMA_NOTIFY": app, "ACTIVE_llama_server": "3", "ACTIVE_ollama": "3", "ACTIVE_vllm": "3"}
+        subprocess.run(["bash", SCRIPT], env=full, capture_output=True, text=True, timeout=30)
+        with open(os.path.join(self.dir, "app.args")) as handle:
+            self.assertEqual(handle.read().splitlines()[:2], ["--notify", "Nothing to free"])
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "notify")))
+
+    def test_notify_send_fallback_when_the_app_fails(self):
+        app = os.path.join(self.dir, "app")
+        with open(app, "w") as handle:
+            handle.write("#!/bin/sh\nexit 1\n")
+        os.chmod(app, 0o755)
+        _, title, _, _ = self.run_script(MAPRISMA_NOTIFY=app, ACTIVE_llama_server=3, ACTIVE_ollama=3, ACTIVE_vllm=3)
+        self.assertEqual(title, "Nothing to free")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -40,5 +40,11 @@ elif ((${#freed[@]})); then
 else
   title="Nothing to free" body="No llama-server, Ollama or vLLM user service and no LM Studio models are running. Servers started by hand must be stopped where they run."
 fi
-notify-send -a "Maprisma LLM Monitor" "$title" "$body" 2>/dev/null || true
+# The app passes its own program in MAPRISMA_NOTIFY: it shows the notification
+# in the interface language. Without it (or if it fails), English via notify-send.
+if [[ -n "${MAPRISMA_NOTIFY:-}" && -x "$MAPRISMA_NOTIFY" ]] && "$MAPRISMA_NOTIFY" --notify "$title" "$body" 2>/dev/null; then
+  :
+else
+  notify-send -a "Maprisma LLM Monitor" -- "$title" "$body" 2>/dev/null || true
+fi
 ((${#failed[@]} + ${#unknown[@]} == 0))

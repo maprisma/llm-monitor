@@ -62,6 +62,7 @@ HTTP_PATH_LIMIT = 4096
 # longer or non-text ids get no follow-up requests (a percent-encoded id of
 # MODEL_ID_LIMIT characters still fits HTTP_PATH_LIMIT).
 MODEL_ID_LIMIT = 256
+PATH_RE = re.compile(r"/[\x21-\x7e]*")
 
 
 class _DeadlineReader(io.RawIOBase):
@@ -90,7 +91,10 @@ def _send_before(sock, data, deadline, timeout):
         if remaining <= 0:
             raise TimeoutError("HTTP deadline exceeded")
         sock.settimeout(min(timeout, remaining))
-        view = view[sock.send(view):]
+        sent = sock.send(view)
+        if not sent:
+            raise OSError("connection closed while sending")
+        view = view[sent:]
 
 
 class _DeadlineSocket:
@@ -103,8 +107,9 @@ class _DeadlineSocket:
 
 def http_get(port, path, timeout=0.6):
     """Body of a local GET, or None when it fails, exceeds HTTP_LIMIT or HTTP_DEADLINE,
-    or `path` is longer than HTTP_PATH_LIMIT."""
-    if not isinstance(path, str) or len(path) > HTTP_PATH_LIMIT:
+    or `path` is longer than HTTP_PATH_LIMIT or holds anything but printable ASCII
+    (no spaces, line breaks or other control characters in the request line)."""
+    if not isinstance(path, str) or len(path) > HTTP_PATH_LIMIT or not PATH_RE.fullmatch(path):
         return None
     deadline = time.monotonic() + HTTP_DEADLINE
     try:
@@ -568,12 +573,16 @@ def speed_report(state):
 
 def model_query(model):
     """`?model=<id>` for a llama.cpp request, "" without a model, None for an id
-    that is not text or longer than MODEL_ID_LIMIT (no request is made then)."""
+    that is not text, longer than MODEL_ID_LIMIT or not valid UTF-8 (a lone
+    surrogate from an escaped JSON string; no request is made then)."""
     if model is None or model == "":
         return ""
     if not isinstance(model, str) or len(model) > MODEL_ID_LIMIT:
         return None
-    return "?model=" + urllib.parse.quote(model, safe="")
+    try:
+        return "?model=" + urllib.parse.quote(model, safe="")
+    except UnicodeEncodeError:
+        return None
 
 
 def llamacpp_speed(model, state):
@@ -634,7 +643,9 @@ def llamacpp_slots(model=None, unified=True):
     sizes = [max(0, number(slot.get("n_ctx"))) for slot in slots]
     size = max(sizes) if unified else sum(sizes)
     output = {"output_used": 0, "output_limit": 0, "generating": False}
-    tasks = tuple(sorted(str(slot.get("id_task")) for slot in slots if slot.get("is_processing")))
+    # Which replies are in progress, kept as one fixed-size value between looks
+    # (the ids come from the port and could be anything).
+    tasks = hash(tuple(sorted(number(slot.get("id_task"), -1) for slot in slots if slot.get("is_processing"))))
     unlimited = False
     for slot in slots:
         if not slot.get("is_processing"):
@@ -811,7 +822,7 @@ def llamacpp_server_models(processes):
             # The raw id goes back to the port only when it is text of a sane
             # length; any other id gets no follow-up requests.
             raw_id = row.get("id")
-            usable = raw_id is None or (isinstance(raw_id, str) and len(raw_id) <= MODEL_ID_LIMIT)
+            usable = model_query(raw_id) is not None
             slots = quiet_slots(model["name"], pid,
                                 lambda: llamacpp_slots(raw_id, unified)) if usable else {}
             model.update(slots, context=slots.get("context") or ctx)
@@ -882,9 +893,10 @@ def lmstudio_models(processes):
 def vllm_port(processes):
     """The API port from the `vllm serve` command line (default 8000)."""
     for _, _, cmdline in processes:
-        match = re.search(r"--port[=\s]+(\d+)", cmdline)
-        if match:
-            return int(match.group(1))
+        ports = [int(match.group(1)) for match in re.finditer(r"--port[=\s]+(\d{1,5})(?!\d)", cmdline[:65536])]
+        ports = [port for port in ports if 1 <= port <= 65535]
+        if ports:
+            return ports[-1]  # the last --port wins, as in vLLM's own argument parser
     return 8000
 
 
@@ -1049,8 +1061,8 @@ def snapshot():
     elapsed = (now - _last_time) if _last_time else None
     _last_time = now
     groups = process_table()
-    if groups.get("vllm"):
-        PORTS["vllm"] = vllm_port(groups["vllm"])
+    # Back to the default once vLLM has stopped, so its old port is not traced.
+    PORTS["vllm"] = vllm_port(groups["vllm"]) if groups.get("vllm") else 8000
     clients = clients_by_port() if groups else {}
     for label in tool_clients(groups.get("llamacpp", [])):
         if label not in clients.setdefault("llamacpp", []):

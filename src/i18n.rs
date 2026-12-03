@@ -40,10 +40,26 @@ pub fn write_pref(key: &str, value: Option<Value>) -> std::io::Result<()> {
         None => { config.as_object_mut().map(|o| o.remove(key)); }
     }
     std::fs::create_dir_all(path.parent().unwrap())?;
-    let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
-    std::fs::write(&temporary, serde_json::to_vec_pretty(&config)?)?;
-    std::fs::rename(temporary, path)?;
-    Ok(())
+    write_atomic(&path, &serde_json::to_vec_pretty(&config)?)
+}
+/// Writes `path` through a new temporary file beside it: created exclusively
+/// (never an existing file or a link), 0600, synced, then renamed into place;
+/// removed again when anything fails.
+fn write_atomic(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    use std::{io::Write, os::unix::fs::OpenOptionsExt, sync::atomic::{AtomicU32, Ordering}};
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+    let mut attempt = 0;
+    let (temporary, mut file) = loop {
+        let temporary = path.with_extension(format!("{}.{}.tmp", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
+        match std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temporary) {
+            Ok(file) => break (temporary, file),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && attempt < 16 => attempt += 1,
+            Err(error) => return Err(error),
+        }
+    };
+    let result = file.write_all(data).and_then(|_| file.sync_all()).and_then(|_| std::fs::rename(&temporary, path));
+    if result.is_err() { let _ = std::fs::remove_file(&temporary); }
+    result
 }
 pub fn tr(key: &str) -> String {
     // Re-read to make changes in another running interface take effect too.
@@ -79,6 +95,24 @@ pub fn language_options() -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn notification_text_is_plain() {
+        assert_eq!(plain("<b>Stopped</b>: a & b\n\u{7}"), "bStopped/b: a  b");
+        assert_eq!(plain(&"x".repeat(5000)).len(), NOTIFY_LIMIT);
+    }
+    #[test] fn atomic_write_replaces_the_file_and_leaves_no_temporary() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("maprisma-llm-monitor-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        std::fs::write(&path, b"old").unwrap();
+        write_atomic(&path, b"{\"a\": 1}").unwrap();
+        write_atomic(&path, b"{\"a\": 2}").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"{\"a\": 2}");
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
     #[test] fn locale_precedence() {
         for (input, expected) in [(["de_DE.UTF-8", "fr", "pl"], "de"), (["", "fr-FR", "de"], "fr"), (["", "", "pl_PL@euro"], "pl"), (["zz", "de", "fr"], "en"), (["C", "de", "fr"], "en"), (["POSIX", "", "de"], "en"), (["", "", ""], "en")] { assert_eq!(system_language(input), expected); }
     }
@@ -103,5 +137,12 @@ pub fn notify(title: &str, body: &str) {
             else { part.to_string() }
         }).collect::<Vec<_>>().join(" ")
     };
-    let _ = std::process::Command::new("notify-send").args(["-a", &tr("Maprisma LLM Monitor"), &title, &body]).status();
+    // "--": a text starting with "-" is never an option; plain(): no markup.
+    let _ = std::process::Command::new("notify-send").args(["-a", &tr("Maprisma LLM Monitor"), "--", &plain(&title), &plain(&body)]).status();
+}
+/// Notification text without markup (`<`, `>`, `&`, which notification daemons
+/// may interpret) or control characters, at most NOTIFY_LIMIT characters.
+const NOTIFY_LIMIT: usize = 1000;
+fn plain(text: &str) -> String {
+    text.chars().filter(|c| !matches!(c, '<' | '>' | '&') && !c.is_control()).take(NOTIFY_LIMIT).collect()
 }

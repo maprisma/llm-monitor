@@ -29,7 +29,8 @@ The data comes from `scripts/llm-monitor.py`, which streams one JSON snapshot ev
 context's VRAM with `llama-fit-params` from the llama-server's own folder, which whoever starts that server
 chooses, so that measurement is gone). It never starts or stops a runtime on its own. Only **Free GPU
 memory** (`scripts/free-gpu.sh`) does, when you click it: it stops the runtimes' systemd services, while LM
-Studio keeps running and unloads its models.
+Studio keeps running and unloads its models. Its notification, in the interface language, says what was
+stopped and what could not be (plain text, no markup).
 
 ## F12: a screenshot with a note
 
@@ -108,7 +109,7 @@ with their next collector update). The setting is saved in
 `~/.config/maprisma-llm-monitor/config.json` by default. The same file holds the F12 and Corners settings,
 the **App skin** (`"skin"`: Native, Synthwave, Cozy, Terminal, Disco or Zen; Native follows the desktop theme)
 and the `--window` window's last size and position (`"window_size"`, `"window_position"`); files without them stay
-valid.
+valid. The file is written through a new temporary file beside it (`0600`, then renamed into place).
 
 The English-key catalogs in `translations/` were imported from the read-only
 Omarchy `I18n.js`; port-specific strings live in `translations/extra/`.

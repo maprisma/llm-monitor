@@ -1,7 +1,8 @@
 """Model ids from llama.cpp's /models come from whoever answers on the port. They
 are sent back in ?model= only when they are text of at most MODEL_ID_LIMIT
 characters, percent-encoded with nothing left unescaped; the request path is
-capped in http_get and sending it counts against HTTP_DEADLINE."""
+capped in http_get (length, printable ASCII only) and sending it counts against
+HTTP_DEADLINE."""
 import importlib.util
 import os
 import sys
@@ -103,6 +104,58 @@ class ModelIds(unittest.TestCase):
                 return min(7, len(data))
         mon._send_before(Fast(), b"GET / HTTP/1.1\r\n\r\n", mon.time.monotonic() + 5, 0.6)
         self.assertEqual(bytes(sent), b"GET / HTTP/1.1\r\n\r\n")
+
+    def test_lone_surrogate_id_gets_no_follow_up_and_keeps_the_others(self):
+        """An escaped lone surrogate ("\\ud800") is text but not UTF-8: it is shown
+        (cleaned) without follow-up requests instead of dropping every model."""
+        models = self.look(["\ud800", "gemma"])
+        self.assertEqual(len(models), 2)
+        follow_ups = [path for path in self.paths if path != "/models"]
+        self.assertTrue(follow_ups)
+        self.assertTrue(all(path.endswith("?model=gemma") for path in follow_ups), follow_ups)
+        self.assertIsNone(mon.model_query("a\udfffb"))
+
+    def test_http_get_refuses_control_characters_without_connecting(self):
+        def refuse(*_a, **_k):
+            raise AssertionError("connected")
+        with mock.patch.object(mon.socket, "create_connection", refuse):
+            for bad in ("/a b", "/slots\r\nX: y", "/a\tb", "/\x7f", "/é", "slots", ""):
+                self.assertIsNone(mon.http_get(8080, bad), repr(bad))
+
+    def test_send_fails_when_the_peer_takes_nothing(self):
+        class Closed:
+            def settimeout(self, _value):
+                pass
+
+            def send(self, _data):
+                return 0
+        with self.assertRaises(OSError):
+            mon._send_before(Closed(), b"GET / HTTP/1.1\r\n\r\n", mon.time.monotonic() + 5, 0.6)
+
+    def test_busy_slot_ids_are_kept_as_one_small_value(self):
+        """id_task from the port may be a huge string or structure: what is kept
+        between looks to tell replies apart stays a fixed-size number."""
+        slots = [{"id_task": "x" * 1_000_000, "n_ctx": 4096, "n_prompt_tokens": 10, "is_processing": True,
+                  "next_token": [{"n_decoded": 5}], "params": {"n_predict": 100}},
+                 {"id_task": {"a": [1, 2, 3]}, "n_ctx": 4096, "n_prompt_tokens": 10, "is_processing": True,
+                  "next_token": [{"n_decoded": 5}], "params": {"n_predict": 100}}]
+        mon._speed.clear()
+        with mock.patch.object(mon, "http_json", lambda _port, _path: slots), \
+                mock.patch.object(mon, "prometheus", lambda *_a, **_k: {}):
+            first = mon.llamacpp_slots("m")
+            mon.llamacpp_slots("m")
+        self.assertTrue(first["generating"])
+        live = mon._speed[("llamacpp", "m")]["live"]
+        self.assertIsInstance(live[0], int)
+
+    def test_vllm_port_is_checked_and_reset_when_vllm_stops(self):
+        self.assertEqual(mon.vllm_port([(1, "vllm", "vllm serve m --port 99999")]), 8000)
+        self.assertEqual(mon.vllm_port([(1, "vllm", "vllm serve m --port 0")]), 8000)
+        self.assertEqual(mon.vllm_port([(1, "vllm", "vllm serve m --port 99999 --port 8123")]), 8123)
+        mon.PORTS["vllm"] = 9123
+        with mock.patch.object(mon, "process_table", lambda: {}):
+            mon.snapshot()
+        self.assertEqual(mon.PORTS["vllm"], 8000)
 
 
 if __name__ == "__main__":
