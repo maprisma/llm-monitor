@@ -5,7 +5,7 @@
 A native COSMIC panel applet (Rust/libcosmic) for people who run local models with **llama.cpp**, **Ollama**,
 **LM Studio** or **vLLM**. It is one of the [Maprisma](https://github.com/maprisma) apps and the COSMIC port of
 the Omarchy bar widget [LLM Monitor](https://github.com/uBruckhaus/omarchy-llm-usage), which stays as it is. It
-uses the same collector. English only.
+uses the same collector.
 
 - **Panel icon:** a chip. It is dim while no model is loaded. While a model is resident, it shows the GPU memory
   held by local models and how full the model's context is, with a thin fill line underneath, coloured from
@@ -19,6 +19,9 @@ uses the same collector. English only.
   - **Runtimes:** llama.cpp, Ollama, LM Studio and vLLM, each with its state, model, context fill, VRAM, CPU, RAM
     and the programs connected to it.
   - **Free GPU memory** and **Open btop**.
+  - **Open TaskManager:** shown only when a task manager is found, as `tmog` on your `PATH` or as an executable
+    `taskmanager*.AppImage` / `tmog*.AppImage` in `~/Applications` (the newest name wins). It is only looked for,
+    never run, until you click the button.
 - **Right click:** opens btop.
 
 The data comes from `scripts/llm-monitor.py`, which streams one JSON snapshot every two seconds. It only reads
@@ -84,8 +87,8 @@ from the application launcher. `maprisma-llm-monitor --window` opens the same de
 and actions as the COSMIC popup in a resizable window. Only one window runs per session.
 The window uses the installed application's icon and title.
 
-The installer also installs `maprisma-llm-monitor-tray` and a KDE-only autostart entry
-(`~/.config/autostart/io.github.ubruckhaus.CosmicMaprismaLlmMonitor.Tray.desktop`,
+The installer also installs `maprisma-llm-monitor-tray` and an autostart entry for KDE and Hyprland
+(`OnlyShowIn=KDE;Hyprland;`, in `~/.config/autostart/io.github.ubruckhaus.CosmicMaprismaLlmMonitor.Tray.desktop`,
 or under `$XDG_CONFIG_HOME`). Start the tray manually for the current session, or log
 out and back in. Left click toggles the window; the menu offers **Open Maprisma LLM
 Monitor** and **Quit tray**. Quitting the tray leaves an open window running. The tray
@@ -102,8 +105,10 @@ in the applet popup, window, or tray menu to select System or one of the eight
 built-in languages. Changes apply immediately (other running interfaces refresh
 with their next collector update). The setting is saved in
 `$XDG_CONFIG_HOME/maprisma-llm-monitor/config.json`, or
-`~/.config/maprisma-llm-monitor/config.json` by default. The same file holds the F12 and Corners settings;
-files without them stay valid.
+`~/.config/maprisma-llm-monitor/config.json` by default. The same file holds the F12 and Corners settings,
+the **App skin** (`"skin"`: Native, Synthwave, Cozy, Terminal, Disco or Zen; Native follows the desktop theme)
+and the `--window` window's last size and position (`"window_size"`, `"window_position"`); files without them stay
+valid.
 
 The English-key catalogs in `translations/` were imported from the read-only
 Omarchy `I18n.js`; port-specific strings live in `translations/extra/`.

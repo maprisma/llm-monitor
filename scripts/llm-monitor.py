@@ -52,9 +52,16 @@ def read(path, default=""):
 
 # Whoever listens on a runtime's port answers, not necessarily the runtime:
 # replies are capped in size and in total time, headers included, so they can
-# neither exhaust memory nor stall the collector.
+# neither exhaust memory nor stall the collector. The request is capped too
+# (model ids in its query come from the same port) and sending it counts
+# against the same deadline.
 HTTP_LIMIT = 4 * 2**20
 HTTP_DEADLINE = 2.0
+HTTP_PATH_LIMIT = 4096
+# Longest model id from llama.cpp's /models that is sent back in ?model=;
+# longer or non-text ids get no follow-up requests (a percent-encoded id of
+# MODEL_ID_LIMIT characters still fits HTTP_PATH_LIMIT).
+MODEL_ID_LIMIT = 256
 
 
 class _DeadlineReader(io.RawIOBase):
@@ -74,6 +81,18 @@ class _DeadlineReader(io.RawIOBase):
         return self.sock.recv_into(buffer)
 
 
+def _send_before(sock, data, deadline, timeout):
+    """sock.sendall(data) that fails once `deadline` passes, however slowly the
+    peer takes the bytes."""
+    view = memoryview(data)
+    while view:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("HTTP deadline exceeded")
+        sock.settimeout(min(timeout, remaining))
+        view = view[sock.send(view):]
+
+
 class _DeadlineSocket:
     def __init__(self, sock, deadline, timeout):
         self.reader = _DeadlineReader(sock, deadline, timeout)
@@ -83,12 +102,16 @@ class _DeadlineSocket:
 
 
 def http_get(port, path, timeout=0.6):
-    """Body of a local GET, or None when it fails, exceeds HTTP_LIMIT or HTTP_DEADLINE."""
+    """Body of a local GET, or None when it fails, exceeds HTTP_LIMIT or HTTP_DEADLINE,
+    or `path` is longer than HTTP_PATH_LIMIT."""
+    if not isinstance(path, str) or len(path) > HTTP_PATH_LIMIT:
+        return None
     deadline = time.monotonic() + HTTP_DEADLINE
     try:
         with socket.create_connection(("127.0.0.1", port), timeout=timeout) as sock:
-            sock.sendall(f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
-                         "Accept: application/json, text/plain\r\nConnection: close\r\n\r\n".encode())
+            _send_before(sock, f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+                         "Accept: application/json, text/plain\r\nConnection: close\r\n\r\n".encode(),
+                         deadline, timeout)
             response = http.client.HTTPResponse(_DeadlineSocket(sock, deadline, timeout), method="GET")
             try:
                 response.begin()
@@ -543,6 +566,16 @@ def speed_report(state):
             "min": min(rates) if rates else None, "max": max(rates) if rates else None}
 
 
+def model_query(model):
+    """`?model=<id>` for a llama.cpp request, "" without a model, None for an id
+    that is not text or longer than MODEL_ID_LIMIT (no request is made then)."""
+    if model is None or model == "":
+        return ""
+    if not isinstance(model, str) or len(model) > MODEL_ID_LIMIT:
+        return None
+    return "?model=" + urllib.parse.quote(model, safe="")
+
+
 def llamacpp_speed(model, state):
     """Speed of finished replies from llama.cpp's /metrics counters.
 
@@ -550,7 +583,10 @@ def llamacpp_speed(model, state):
     ends and count decode time only (no prompt processing), so each increase is
     the generation speed of the replies that just finished. Needs --metrics.
     """
-    path = "/metrics" + (f"?model={urllib.parse.quote(model)}" if model else "")
+    query = model_query(model)
+    if query is None:
+        return
+    path = "/metrics" + query
     metrics = prometheus(PORTS["llamacpp"], path, "llamacpp:")
     tokens = sum(value for _, value in metrics.get("llamacpp:tokens_predicted_total", []))
     seconds = sum(value for _, value in metrics.get("llamacpp:tokens_predicted_seconds_total", []))
@@ -586,7 +622,10 @@ def llamacpp_slots(model=None, unified=True):
     context). The last reply's figures stay visible after it ends, marked as
     not generating.
     """
-    path = "/slots" + (f"?model={urllib.parse.quote(model)}" if model else "")
+    query = model_query(model)
+    if query is None:
+        return {}
+    path = "/slots" + query
     slots = http_json(PORTS["llamacpp"], path)
     slots = [slot for slot in slots if isinstance(slot, dict)] if isinstance(slots, list) else []
     if not slots:
@@ -769,8 +808,12 @@ def llamacpp_server_models(processes):
         model = {"name": clean(row.get("id")), "state": state, "context": ctx}
         if state == "loaded" and time.monotonic() < stop:
             # The slots report the context as allocated (llama.cpp rounds -c up).
+            # The raw id goes back to the port only when it is text of a sane
+            # length; any other id gets no follow-up requests.
+            raw_id = row.get("id")
+            usable = raw_id is None or (isinstance(raw_id, str) and len(raw_id) <= MODEL_ID_LIMIT)
             slots = quiet_slots(model["name"], pid,
-                                lambda: llamacpp_slots(row.get("id"), unified))
+                                lambda: llamacpp_slots(raw_id, unified)) if usable else {}
             model.update(slots, context=slots.get("context") or ctx)
         models.append(model)
     forget_models("llamacpp", {model["name"] for model in models} | ({""} if not models else set()))
