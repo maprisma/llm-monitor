@@ -42,7 +42,6 @@ static NOTE_ID: LazyLock<Id> = LazyLock::new(Id::unique);
 const SHOT_APP: AppInfo = AppInfo::new(APP_ID, "Maprisma LLM Monitor");
 
 const GIB: f64 = 1073741824.0;
-const MIB: f64 = 1048576.0;
 const SPILL_SHOWN: f64 = 268435456.0; // evicted model memory worth a "!" and a warning
 const RESTART_DELAY: Duration = Duration::from_secs(5); // before a collector that exited starts again
 const POPUP_WIDTH: f32 = 400.0;
@@ -117,10 +116,6 @@ fn pct(value: Option<f64>) -> String {
 
 fn rate(value: Option<f64>) -> String {
     value.map_or("—".into(), |v| if v >= 100.0 { format!("{v:.0}") } else { format!("{v:.1}") })
-}
-
-fn mib(bytes: f64) -> String {
-    if bytes >= GIB { format!("{} GiB", gib(bytes)) } else { format!("{} MiB", (bytes / MIB).round()) }
 }
 
 fn tokens(value: f64) -> String {
@@ -633,10 +628,9 @@ impl<const WINDOW_MODE: bool> Monitor<WINDOW_MODE> {
             }
             block = block.push(container(text::caption(title)).padding([0, 0, 0, 16]));
             let Some(used) = used.filter(|_| has_usage) else { continue };
-            // Tokens in the context window, and the VRAM reserved for it (KV cache).
+            // Tokens in the context window.
             let fraction = used / context;
-            let memory = n(model, "context_memory");
-            let caption = if memory > 0.0 { format!("{}  ·  {}", tr("Context"), trf("{0} VRAM", &[mib(memory)])) } else { tr("Context") };
+            let caption = tr("Context");
             let value = trf("{0} / {1} tokens ({2}%)", &[tokens(used), tokens(context), (fraction * 100.0).round().to_string()]);
             let value: Element<Message> = if fraction >= 0.9 {
                 text::caption(value).class(theme::Text::Color(level_color(fraction))).into()
@@ -747,15 +741,10 @@ impl<const WINDOW_MODE: bool> Monitor<WINDOW_MODE> {
         let context = n(p, "context");
         if let Some(used) = num(p, "context_used").filter(|_| context > 0.0) {
             let filled = used / context;
-            let memory = n(p, "context_memory");
             content = content.push(legend(
                 fill(level_color(filled), small()),
                 tr("Context buffer"),
-                if memory > 0.0 {
-                    trf("≈ {0} of {1}", &[mib(memory * filled), mib(memory)])
-                } else {
-                    format!("{}%", (filled * 100.0).round())
-                },
+                format!("{}%", (filled * 100.0).round()),
                 trf("{0} / {1} tokens ({2}%)", &[tokens(used), tokens(context), (filled * 100.0).round().to_string()]),
                 Some(filled),
                 &self.skin,
@@ -765,16 +754,11 @@ impl<const WINDOW_MODE: bool> Monitor<WINDOW_MODE> {
         if limit > 0.0 {
             let used = n(p, "output_used");
             let filled = used / limit;
-            let memory = n(p, "context_memory");
             let generating = p.get("generating").and_then(Value::as_bool) == Some(true);
             content = content.push(legend(
                 fill(level_color(filled), small()),
                 tr("Output buffer"),
-                if memory > 0.0 && context > 0.0 {
-                    format!("≈ {}", mib(memory * used / context))
-                } else {
-                    format!("{}%", (filled * 100.0).round())
-                },
+                format!("{}%", (filled * 100.0).round()),
                 if generating { trf("generating {0} / {1} tokens ({2}%)", &[tokens(used), tokens(limit), (filled * 100.0).round().to_string()]) } else { trf("last reply {0} / {1} tokens ({2}%)", &[tokens(used), tokens(limit), (filled * 100.0).round().to_string()]) },
                 Some(filled),
                 &self.skin,

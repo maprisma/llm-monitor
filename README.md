@@ -12,8 +12,8 @@ uses the same collector. English only.
   green to red as the context fills. It pulses while the GPU is generating.
 - **Details (left click):**
   - **GPU memory:** the share held by LLM models, by the desktop and apps, and what is free.
-  - **Context buffer:** the tokens in the context window and the share of the KV cache they fill.
-  - **Output buffer:** the tokens of the reply being generated, against its limit.
+  - **Context buffer:** the tokens in the context window and how full it is, in percent.
+  - **Output buffer:** the tokens of the reply being generated, against its limit, with the share used.
   - **GPU activity:** load, temperature and power, plus the generation speed in tokens per second.
   - **System:** CPU and RAM.
   - **Runtimes:** llama.cpp, Ollama, LM Studio and vLLM, each with its state, model, context fill, VRAM, CPU, RAM
@@ -22,7 +22,9 @@ uses the same collector. English only.
 - **Right click:** opens btop.
 
 The data comes from `scripts/llm-monitor.py`, which streams one JSON snapshot every two seconds. It only reads
-`/proc`, sysfs and the runtimes' local APIs. It never starts or stops a runtime on its own. Only **Free GPU
+`/proc`, sysfs and the runtimes' local APIs and starts no other program (up to 0.3.1 it projected the
+context's VRAM with `llama-fit-params` from the llama-server's own folder, which whoever starts that server
+chooses, so that measurement is gone). It never starts or stops a runtime on its own. Only **Free GPU
 memory** (`scripts/free-gpu.sh`) does, when you click it: it stops the runtimes' systemd services, while LM
 Studio keeps running and unloads its models.
 
