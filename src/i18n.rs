@@ -18,9 +18,35 @@ fn config_path() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"))
         .join("maprisma-llm-monitor/config.json")
 }
+/// config.json parsed once per change of the file (its stat stamp), not on every tick or `tr`.
+#[derive(Default)]
+struct ConfigCache {
+    entry: Option<(PathBuf, crate::stamp::Stamp, Option<Value>)>,
+    reads: usize,
+}
+impl ConfigCache {
+    fn get(&mut self, path: &std::path::Path) -> Option<&Value> {
+        let now = crate::stamp::stamp(path);
+        let fresh = matches!(&self.entry, Some((p, s, _)) if p == path && *s == now);
+        if !fresh {
+            let value = if now.is_some() {
+                self.reads += 1;
+                std::fs::read(path).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            } else {
+                None
+            };
+            self.entry = Some((path.to_path_buf(), now, value));
+        }
+        self.entry.as_ref().and_then(|(_, _, v)| v.as_ref())
+    }
+}
+static CONFIG: LazyLock<std::sync::Mutex<ConfigCache>> = LazyLock::new(Default::default);
+fn with_config<T>(f: impl FnOnce(Option<&Value>) -> T) -> T {
+    let mut cache = CONFIG.lock().unwrap_or_else(|e| e.into_inner());
+    f(cache.get(&config_path()))
+}
 fn read_setting() -> String {
-    std::fs::read(config_path()).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-        .and_then(|v| v["language"].as_str().map(str::to_owned)).unwrap_or_else(|| "auto".into())
+    with_config(|v| v.and_then(|v| v["language"].as_str().map(str::to_owned))).unwrap_or_else(|| "auto".into())
 }
 pub fn set_language(code: &str) -> std::io::Result<()> {
     if code != "auto" && !LANGUAGES.iter().any(|(c, _)| *c == code) { return Ok(()); }
@@ -28,8 +54,7 @@ pub fn set_language(code: &str) -> std::io::Result<()> {
 }
 /// One interface setting from config.json (language, screenshot_key, corners).
 pub fn read_pref(key: &str) -> Option<Value> {
-    std::fs::read(config_path()).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-        .and_then(|v| v.get(key).cloned())
+    with_config(|v| v.and_then(|v| v.get(key).cloned()))
 }
 /// Sets (Some) or removes (None) one setting; the other keys stay as they are.
 pub fn write_pref(key: &str, value: Option<Value>) -> std::io::Result<()> {
@@ -112,6 +137,20 @@ mod tests {
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         std::fs::remove_file(&path).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+    #[test] fn config_parsed_only_after_it_changed() {
+        let dir = std::env::temp_dir().join(format!("llm-monitor-config-cache-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        let mut cache = ConfigCache::default();
+        assert!(cache.get(&path).is_none());
+        write_atomic(&path, br#"{"corners":"square"}"#).unwrap();
+        for _ in 0..5 { assert_eq!(cache.get(&path).unwrap()["corners"], "square"); }
+        assert_eq!(cache.reads, 1);
+        write_atomic(&path, br#"{"corners":"slight"}"#).unwrap();
+        assert_eq!(cache.get(&path).unwrap()["corners"], "slight");
+        assert_eq!(cache.reads, 2);
+        std::fs::remove_dir_all(dir).unwrap();
     }
     #[test] fn locale_precedence() {
         for (input, expected) in [(["de_DE.UTF-8", "fr", "pl"], "de"), (["", "fr-FR", "de"], "fr"), (["", "", "pl_PL@euro"], "pl"), (["zz", "de", "fr"], "en"), (["C", "de", "fr"], "en"), (["POSIX", "", "de"], "en"), (["", "", ""], "en")] { assert_eq!(system_language(input), expected); }

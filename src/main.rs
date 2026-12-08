@@ -460,6 +460,7 @@ struct Monitor<const WINDOW_MODE: bool> {
 enum Message {
     SaveSize,
     Stats(Value),
+    LookRefreshed(bool),
     TogglePopup,
     CloseRequested(window::Id),
     Rectangle(RectangleUpdate<u32>),
@@ -1016,7 +1017,20 @@ impl<const WINDOW_MODE: bool> cosmic::Application for Monitor<WINDOW_MODE> {
             }),
         ];
         if self.window_mode {
-            subscriptions.push(cosmic::iced::time::every(Duration::from_millis(150)).map(|_| Message::CheckClose));
+            // A second `--window` start asks over D-Bus; woken by the watch channel, no polling.
+            subscriptions.push(Subscription::run_with("llm-monitor-window-close", |_| {
+                stream::channel(1, |mut output: mpsc::Sender<Message>| async move {
+                    let mut rx = window_mode::CLOSE.subscribe();
+                    loop {
+                        if *rx.borrow_and_update() {
+                            let _ = output.send(Message::CheckClose).await;
+                        }
+                        if rx.changed().await.is_err() {
+                            break;
+                        }
+                    }
+                })
+            }));
             if self.resize.waiting() {
                 subscriptions.push(cosmic::iced::time::every(Duration::from_millis(100)).map(|_| Message::SaveSize));
             }
@@ -1124,7 +1138,7 @@ impl<const WINDOW_MODE: bool> cosmic::Application for Monitor<WINDOW_MODE> {
                 if self.window_mode { return self.apply_window_theme(); }
             }
             Message::CheckClose => {
-                if window_mode::CLOSE.load(Ordering::Relaxed) { self.save_size(true); return cosmic::iced::exit(); }
+                if *window_mode::CLOSE.borrow() { self.save_size(true); return cosmic::iced::exit(); }
             }
             Message::SaveSize => self.save_size(false),
             Message::Stats(stats) => {
@@ -1136,17 +1150,26 @@ impl<const WINDOW_MODE: bool> cosmic::Application for Monitor<WINDOW_MODE> {
                 if restyle { corners::set_current(&corners); self.corners = corners; }
                 let skin = skin_setting();
                 if skin != self.skin { self.skin = skin; restyle = true; }
-                // The desktop's colours and corners (Maprisma Theme can change them any time).
-                restyle |= look::refresh();
                 if restyle {
                     self.rebuild_cached_theme();
                 }
-                if restyle && self.window_mode {
-                    if !self.busy() { self.pulse_dim = false; }
-                    return self.apply_window_theme();
-                }
                 if !self.busy() {
                     self.pulse_dim = false;
+                }
+                // The desktop's colours and corners (Maprisma Theme can change them any time):
+                // checked off the UI thread when due, answered by LookRefreshed.
+                let look = look::refresh_task(Message::LookRefreshed);
+                if restyle && self.window_mode {
+                    return Task::batch([self.apply_window_theme(), look]);
+                }
+                return look;
+            }
+            Message::LookRefreshed(changed) => {
+                if changed {
+                    self.rebuild_cached_theme();
+                    if self.window_mode {
+                        return self.apply_window_theme();
+                    }
                 }
             }
             Message::Pulse => self.pulse_dim = !self.pulse_dim,

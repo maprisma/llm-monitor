@@ -1,10 +1,13 @@
-use std::sync::atomic::{AtomicBool, Ordering};
-pub static CLOSE: AtomicBool = AtomicBool::new(false);
+use std::sync::LazyLock;
+/// Set when the window was asked to close over D-Bus; the window follows it with a
+/// subscription (no polling).
+pub static CLOSE: LazyLock<tokio::sync::watch::Sender<bool>> =
+    LazyLock::new(|| tokio::sync::watch::channel(false).0);
 struct Window;
 #[zbus::interface(name = "io.github.ubruckhaus.LlmMonitor.Window")]
 impl Window {
     fn close(&self) {
-        CLOSE.store(true, Ordering::Relaxed);
+        CLOSE.send_replace(true);
     }
 }
 /// Tells the open window to close (a second `--window` start toggles, as the tray does).
@@ -38,6 +41,18 @@ pub async fn claim() -> zbus::Result<Option<zbus::Connection>> {
 mod tests {
     use super::*;
     #[tokio::test]
+    async fn close_wakes_a_subscriber_without_polling() {
+        let mut rx = CLOSE.subscribe();
+        rx.borrow_and_update();
+        let waiter = tokio::spawn(async move {
+            rx.changed().await.unwrap();
+            *rx.borrow_and_update()
+        });
+        Window.close();
+        assert!(tokio::time::timeout(std::time::Duration::from_secs(1), waiter).await.unwrap().unwrap());
+        CLOSE.send_replace(false);
+    }
+    #[tokio::test]
     #[ignore = "run under dbus-run-session with --ignored"]
     async fn single_instance_and_close() {
         let first = claim().await.unwrap().unwrap();
@@ -52,8 +67,8 @@ mod tests {
         .await
         .unwrap();
         proxy.call::<_, _, ()>("Close", &()).await.unwrap();
-        assert!(CLOSE.load(Ordering::Relaxed));
-        CLOSE.store(false, Ordering::Relaxed);
+        assert!(*CLOSE.borrow());
+        CLOSE.send_replace(false);
         drop(first);
     }
 }

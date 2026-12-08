@@ -22,3 +22,4 @@ pub fn script_path(name: &str) -> Option<PathBuf> {
 
 pub mod i18n;
 pub mod skin;
+pub mod stamp;
