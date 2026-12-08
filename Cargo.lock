@@ -3280,6 +3280,7 @@ dependencies = [
 name = "maprisma-llm-monitor"
 version = "0.3.4"
 dependencies = [
+ "futures-util",
  "libcosmic",
  "maprisma-kit",
  "serde_json",
