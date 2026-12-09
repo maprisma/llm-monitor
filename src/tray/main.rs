@@ -44,6 +44,17 @@ async fn relabel(tray: &Tray) -> zbus::Result<()> {
     .await
 }
 
+/// What a tray event does: left click toggles the window, middle click opens it, a menu
+/// entry its action in [menu] (the app's menu as shown).
+fn action_of(event: Event, menu: &model::Item) -> Option<Action> {
+    match event {
+        Event::Activate { .. } => Some(Action::Activate),
+        Event::SecondaryActivate { .. } => Some(Action::Open),
+        Event::Menu(id) => menu.activate(id),
+        _ => None,
+    }
+}
+
 /// The interface settings file (language), as i18n reads it.
 fn config_path() -> std::path::PathBuf {
     std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()).map(std::path::PathBuf::from)
@@ -114,13 +125,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .await?;
             }
             Some(event) = events.recv() => {
-                let action = match event {
-                    Event::Activate { .. } => Some(Action::Activate),
-                    Event::SecondaryActivate { .. } => Some(Action::Open),
-                    Event::Menu(id) => model::menu().activate(id),
-                    _ => None,
-                };
-                match action {
+                match action_of(event, &model::menu()) {
                     Some(Action::Language(index)) => {
                         if let Some((code, _)) = language_options().get(index) {
                             if set_language(code).is_err() {
@@ -148,7 +153,11 @@ mod tests {
         let ours = model::menu();
         let shown = menu_of(&ours);
         assert_eq!(shown.children.len(), ours.children.len());
-        assert_eq!(shown.find(1).unwrap().label, ours.find(1).unwrap().label);
+        for id in [1, 2, 3, 10] {
+            let (a, b) = (shown.find(id).unwrap(), ours.find(id).unwrap());
+            assert_eq!((a.label.as_str(), a.enabled, a.kind == maprisma_kit_tray::Kind::Separator), (b.label.as_str(), b.enabled, b.separator), "{id}");
+        }
+        assert!(shown.find(2).unwrap().enabled);
         assert_eq!(shown.find(3).unwrap().children.len(), ours.find(3).unwrap().children.len());
         assert_eq!(shown.find(10).unwrap().label, ours.find(10).unwrap().label);
         // Clicks map back to the app's actions.
@@ -156,6 +165,20 @@ mod tests {
         assert_eq!(ours.activate(2), Some(Action::Quit));
         assert_eq!(ours.activate(10), Some(Action::Language(0)));
         assert_eq!(ours.activate(99), None);
+    }
+    #[test]
+    fn events_map_to_the_old_actions() {
+        let menu = model::menu();
+        assert_eq!(action_of(Event::Activate { x: 1, y: 2 }, &menu), Some(Action::Activate));
+        assert_eq!(action_of(Event::SecondaryActivate { x: 1, y: 2 }, &menu), Some(Action::Open));
+        assert_eq!(action_of(Event::Menu(1), &menu), Some(Action::Open));
+        assert_eq!(action_of(Event::Menu(2), &menu), Some(Action::Quit));
+        assert_eq!(action_of(Event::Menu(10), &menu), Some(Action::Language(0)));
+        assert_eq!(action_of(Event::Menu(3), &menu), None);
+        assert_eq!(action_of(Event::Menu(99), &menu), None);
+        assert_eq!(action_of(Event::Scroll { delta: 1, orientation: "vertical".into() }, &menu), None);
+        assert_eq!(action_of(Event::MenuOpened(0), &menu), None);
+        assert_eq!(action_of(Event::MenuClosed(0), &menu), None);
     }
     #[test]
     fn the_look_starts_waiting_with_the_hollow_chip() {
