@@ -9,8 +9,8 @@
 // seconds. It only reads /proc, sysfs and the runtimes' local APIs; it never
 // starts or stops a runtime.
 
-use maprisma_kit::{AppInfo, corners, look, shot, update, update_ui, window_size};
-use maprisma_llm_monitor::{script_path, skin::{self, SKIN_KEY, SKINS, skin_label, skin_style}, i18n::{tr, trf, language_options, set_language, read_pref, write_pref}};
+use maprisma_kit::{AppInfo, corners, look, shot, skin, update, update_ui, window_size};
+use maprisma_llm_monitor::{script_path, i18n::{tr, trf, language_options, set_language, read_pref, write_pref}};
 use cosmic::app::ApplicationExt;
 mod window_mode;
 use std::process::Stdio;
@@ -267,41 +267,13 @@ fn pill_radius() -> f32 {
     corners::now().pill
 }
 
-fn with_alpha(mut color: Color, alpha: f32) -> Color {
-    color.a = alpha;
-    color
-}
-
-fn card_style(skin: &str) -> theme::Container<'static> {
-    let style = skin_style(skin);
-    theme::Container::custom(move |theme: &cosmic::Theme| {
-        let base = Color::from(theme.cosmic().on_bg_color());
-        let (background, border, width) = match style {
-            Some(st) => (with_alpha(st.bg_tint, 0.28), with_alpha(st.border_tint, 0.48), st.border_width),
-            None => (with_alpha(base, 0.05), with_alpha(base, 0.1), 1.0),
-        };
-        iced_container::Style { background: Some(Background::Color(background)), border: Border { radius: corners::now().radius.into(), width, color: border }, ..Default::default() }
-    })
-}
-
-fn sub_card_style(skin: &str) -> theme::Container<'static> {
-    let style = skin_style(skin);
-    theme::Container::custom(move |theme: &cosmic::Theme| {
-        let base = Color::from(theme.cosmic().on_bg_color());
-        let (background, border) = match style {
-            Some(st) => (with_alpha(st.bg_tint, 0.22), with_alpha(st.border_tint, 0.40)),
-            None => (with_alpha(base, 0.04), with_alpha(base, 0.12)),
-        };
-        iced_container::Style { background: Some(Background::Color(background)), border: Border { radius: corners::now().small.into(), width: 1.0, color: border }, ..Default::default() }
-    })
-}
-
+// The pill keeps its 1 px border in Native too (transparent: the fill stays 1 px inside).
 fn pill_style(skin: &str) -> theme::Container<'static> {
-    let style = skin_style(skin);
+    let style = skin::style(skin);
     theme::Container::custom(move |theme: &cosmic::Theme| {
         let (background, border) = match style {
-            Some(st) => (with_alpha(st.accent, 0.24), with_alpha(st.border_tint, 0.48)),
-            None => (with_alpha(Color::from(theme.cosmic().on_bg_color()), 0.12), Color::TRANSPARENT),
+            Some(st) => (skin::alpha(st.accent, 0.24), skin::alpha(st.border_tint, 0.48)),
+            None => (skin::alpha(Color::from(theme.cosmic().on_bg_color()), 0.12), Color::TRANSPARENT),
         };
         iced_container::Style { background: Some(Background::Color(background)), border: Border { radius: corners::now().pill.into(), width: 1.0, color: border }, ..Default::default() }
     })
@@ -316,12 +288,12 @@ fn fill(color: Color, radius: f32) -> theme::Container<'static> {
 }
 
 fn track(radius: f32, skin: &str) -> theme::Container<'static> {
-    let style = skin_style(skin);
+    let style = skin::style(skin);
     theme::Container::custom(move |theme: &cosmic::Theme| {
         let mut color = Color::from(theme.cosmic().on_bg_color());
         color.a = 0.12;
         iced_container::Style {
-            background: Some(Background::Color(style.map_or(color, |st| with_alpha(st.bg_tint, 0.35)))),
+            background: Some(Background::Color(style.map_or(color, |st| skin::alpha(st.bg_tint, 0.35)))),
             border: Border { radius: radius.into(), ..Default::default() },
             ..Default::default()
         }
@@ -573,12 +545,12 @@ fn corners_setting() -> String {
 }
 
 fn skin_setting() -> String {
-    skin::normalize_skin(read_pref(SKIN_KEY).as_ref().and_then(Value::as_str).unwrap_or("")).to_string()
+    skin::normalize(read_pref(skin::KEY).as_ref().and_then(Value::as_str).unwrap_or("")).to_string()
 }
 
 impl<const WINDOW_MODE: bool> Monitor<WINDOW_MODE> {
     fn rebuild_cached_theme(&mut self) {
-        self.cached_theme = skin::active_theme(&self.skin, &self.corners);
+        self.cached_theme = skin::theme(&self.skin, &self.corners);
     }
 
     fn apply_window_theme(&self) -> Task<Message> {
@@ -739,8 +711,8 @@ impl<const WINDOW_MODE: bool> Monitor<WINDOW_MODE> {
             }
             block = block.push(container(dim(details.join("  ·  "))).padding([0, 0, 0, 16]));
         }
-        if skin_style(&self.skin).is_some() {
-            container(block).padding(10).class(sub_card_style(&self.skin)).into()
+        if skin::style(&self.skin).is_some() {
+            container(block).padding(10).class(skin::sub_card(&self.skin)).into()
         } else { block.into() }
     }
 
@@ -936,8 +908,8 @@ impl<const WINDOW_MODE: bool> Monitor<WINDOW_MODE> {
         } else {
             content = content.push(dim(tr("Waiting for the collector…")));
         }
-        if skin_style(&self.skin).is_some() {
-            container(content.spacing(8)).padding(12).class(card_style(&self.skin)).into()
+        if skin::style(&self.skin).is_some() {
+            container(content.spacing(8)).padding(12).class(skin::card(&self.skin)).into()
         } else { content.spacing(8).into() }
     }
 }
@@ -1130,8 +1102,8 @@ impl<const WINDOW_MODE: bool> cosmic::Application for Monitor<WINDOW_MODE> {
             }
             Message::ToggleSkin => { self.skin_open = !self.skin_open; self.language_open = false; self.corners_open = false; }
             Message::SetSkin(selected) => {
-                let selected = skin::normalize_skin(&selected);
-                self.setting_error = write_pref(SKIN_KEY, (selected != "native").then(|| Value::from(selected))).is_err();
+                let selected = skin::normalize(&selected);
+                self.setting_error = write_pref(skin::KEY, (selected != "native").then(|| Value::from(selected))).is_err();
                 self.skin = selected.to_string();
                 self.skin_open = false;
                 self.rebuild_cached_theme();
@@ -1340,7 +1312,7 @@ impl<const WINDOW_MODE: bool> cosmic::Application for Monitor<WINDOW_MODE> {
         if self.window_mode { return self.themed_window_content(); }
         match self.cached_theme.clone() {
             Some(theme) => {
-                let content: Element<Message> = if skin_style(&self.skin).is_some() {
+                let content: Element<Message> = if skin::style(&self.skin).is_some() {
                     let bg = Color::from(theme.cosmic().bg_color());
                     let fg = Color::from(theme.cosmic().on_bg_color());
                     container(self.popup_content()).class(theme::Container::custom(move |_| iced_container::Style {
@@ -1420,8 +1392,8 @@ impl<const WINDOW_MODE: bool> Monitor<WINDOW_MODE> {
             save_error_template: tr("The screenshot could not be saved: {0}"),
             note_error_template: tr("The note could not be saved: {0}"),
         };
-        let style = if skin_style(&self.skin).is_some() {
-            card_style(&self.skin)
+        let style = if skin::style(&self.skin).is_some() {
+            skin::card(&self.skin)
         } else {
             theme::Container::Card
         };
@@ -1480,15 +1452,15 @@ impl<const WINDOW_MODE: bool> Monitor<WINDOW_MODE> {
             row![
                 text::body(tr("App skin")),
                 space::horizontal().width(Length::Fill),
-                choice(skin_label(&self.skin), self.skin_open, Message::ToggleSkin),
+                choice(skin::label(&self.skin, tr), self.skin_open, Message::ToggleSkin),
             ].spacing(12).align_y(Alignment::Center),
             dim(tr("Visual accent for cards and borders; Native keeps your desktop theme untouched.")),
         ].spacing(4)));
         if self.skin_open {
-            for name in SKINS {
-                let label = skin_label(name);
+            for name in skin::SKINS {
+                let label = skin::label(name, tr);
                 let label = if self.skin == name { format!("✓ {label}") } else { label };
-                let row_content: Element<Message> = if let Some(style) = skin_style(name) {
+                let row_content: Element<Message> = if let Some(style) = skin::style(name) {
                     row![swatch(fill(style.accent, 5.0)), text::body(label)]
                         .spacing(8).align_y(Alignment::Center).into()
                 } else { text::body(label).into() };
