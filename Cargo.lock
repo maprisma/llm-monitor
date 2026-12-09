@@ -3193,8 +3193,8 @@ dependencies = [
 
 [[package]]
 name = "maprisma-kit"
-version = "0.3.1"
-source = "git+https://github.com/maprisma/maprisma-kit-rs?tag=v0.3.1#252983d927e7bf13fa591f200c7f8d159661bc19"
+version = "0.4.0"
+source = "git+https://github.com/maprisma/maprisma-kit-rs?tag=v0.4.0#5e79bbcf9439ea0e820a6abb31ce2a548e7639ae"
 dependencies = [
  "libc",
  "libcosmic",
@@ -3206,12 +3206,23 @@ dependencies = [
 ]
 
 [[package]]
-name = "maprisma-llm-monitor"
-version = "0.3.5"
+name = "maprisma-kit-tray"
+version = "0.4.0"
+source = "git+https://github.com/maprisma/maprisma-kit-rs?tag=v0.4.0#5e79bbcf9439ea0e820a6abb31ce2a548e7639ae"
 dependencies = [
  "futures-util",
+ "maprisma-kit",
+ "tokio",
+ "zbus",
+]
+
+[[package]]
+name = "maprisma-llm-monitor"
+version = "0.3.6"
+dependencies = [
  "libcosmic",
  "maprisma-kit",
+ "maprisma-kit-tray",
  "serde_json",
  "tokio",
  "zbus",
