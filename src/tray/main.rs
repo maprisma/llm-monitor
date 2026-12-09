@@ -118,7 +118,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     Event::Activate { .. } => Some(Action::Activate),
                     Event::SecondaryActivate { .. } => Some(Action::Open),
                     Event::Menu(id) => model::menu().activate(id),
-                    Event::Scroll { .. } => None,
+                    _ => None,
                 };
                 match action {
                     Some(Action::Language(index)) => {
