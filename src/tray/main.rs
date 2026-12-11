@@ -1,5 +1,5 @@
 mod model;
-use maprisma_kit_tray::{Event, Look, MenuItem, Tray, watch::FileStamp, window::AppWindow};
+use maprisma_kit_tray::{Event, Look, MenuItem, Status, Tray, watch::FileStamp, window::AppWindow};
 use maprisma_llm_monitor::{script_path, i18n::{tr, set_language, language_options}};
 use model::Action;
 use std::time::Duration;
@@ -24,7 +24,7 @@ fn look(tooltip: String, icon: &str) -> Look {
         id: "maprisma-llm-monitor".into(),
         title: tr("Maprisma LLM Monitor"),
         icon_name: icon.into(),
-        attention_icon_name: ICON.into(),
+        attention_icon_name: ICON_ACTIVE.into(),
         tooltip_icon: ICON.into(),
         tooltip_title: tr("Maprisma LLM Monitor"),
         tooltip_body: tooltip,
@@ -61,7 +61,7 @@ fn config_path() -> std::path::PathBuf {
         .unwrap_or_else(|| std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"))
         .join("maprisma-llm-monitor/config.json")
 }
-async fn collect(tx: mpsc::Sender<(String, &'static str)>) {
+async fn collect(tx: mpsc::Sender<(String, &'static str, Status)>) {
     loop {
         if let Some(script) = script_path("llm-monitor.py") {
             if let Ok(mut child) = tokio::process::Command::new("python3")
@@ -76,7 +76,7 @@ async fn collect(tx: mpsc::Sender<(String, &'static str)>) {
                 let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
                 while let Ok(Some(line)) = lines.next_line().await {
                     if let Ok(stats) = serde_json::from_str::<serde_json::Value>(&line) {
-                        if tx.send((model::tooltip(&stats), model::icon_for(&stats))).await.is_err() {
+                        if tx.send((model::tooltip(&stats), model::icon_for(&stats), model::status_for(&stats))).await.is_err() {
                             return;
                         }
                     }
@@ -84,7 +84,7 @@ async fn collect(tx: mpsc::Sender<(String, &'static str)>) {
                 let _ = child.kill().await;
             }
         }
-        if tx.send((tr("Waiting for the collector…"), ICON_OFF)).await.is_err() {
+        if tx.send((tr("Waiting for the collector…"), ICON_OFF, Status::Active)).await.is_err() {
             return;
         }
         tokio::time::sleep(Duration::from_secs(5)).await;
@@ -117,9 +117,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     relabel(&tray).await?;
                 }
             }
-            Some((tooltip, icon)) = stats_rx.recv() => {
+            Some((tooltip, icon, status)) = stats_rx.recv() => {
                 tray.update(|l| {
                     l.icon_name = icon.into();
+                    l.status = status;
                     l.tooltip_body = tooltip;
                 })
                 .await?;
@@ -184,7 +185,7 @@ mod tests {
     fn the_look_starts_waiting_with_the_hollow_chip() {
         let l = look("x".into(), ICON_OFF);
         assert_eq!(l.id, "maprisma-llm-monitor");
-        assert_eq!((l.icon_name.as_str(), l.attention_icon_name.as_str(), l.tooltip_icon.as_str(), l.tooltip_body.as_str()), (ICON_OFF, ICON, ICON, "x"));
+        assert_eq!((l.icon_name.as_str(), l.attention_icon_name.as_str(), l.tooltip_icon.as_str(), l.tooltip_body.as_str()), (ICON_OFF, ICON_ACTIVE, ICON, "x"));
         assert_eq!(l.status, maprisma_kit_tray::Status::Active);
     }
 }

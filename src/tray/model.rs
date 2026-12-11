@@ -51,6 +51,14 @@ pub fn menu() -> Item {
 pub fn icon_for(stats: &Value) -> &'static str {
     if stats["active"].as_bool() == Some(true) { super::ICON_ACTIVE } else { super::ICON_OFF }
 }
+/// NeedsAttention while a loaded model is actively generating, so the bar can pulse like Omarchy's.
+pub fn status_for(stats: &Value) -> maprisma_kit_tray::Status {
+    if stats["active"].as_bool() == Some(true) && stats["busy"].as_bool() == Some(true) {
+        maprisma_kit_tray::Status::NeedsAttention
+    } else {
+        maprisma_kit_tray::Status::Active
+    }
+}
 pub fn tooltip(stats: &Value) -> String {
     if stats.get("error").is_some() {
         return tr("Waiting for the collector…");
@@ -95,10 +103,15 @@ mod tests {
     }
     #[test]
     fn tray_chip_follows_the_model() {
+        use maprisma_kit_tray::Status;
         use serde_json::json;
         assert_eq!(super::icon_for(&json!({"active":true})), super::super::ICON_ACTIVE);
         assert_eq!(super::icon_for(&json!({"active":false})), super::super::ICON_OFF);
         assert_eq!(super::icon_for(&serde_json::Value::Null), super::super::ICON_OFF);
+        assert_eq!(super::status_for(&json!({"active":true,"busy":true})), Status::NeedsAttention);
+        assert_eq!(super::status_for(&json!({"active":true,"busy":false})), Status::Active);
+        assert_eq!(super::status_for(&json!({"active":false,"busy":true})), Status::Active);
+        assert_eq!(super::status_for(&serde_json::Value::Null), Status::Active);
     }
     use super::*;
     use serde_json::json;
