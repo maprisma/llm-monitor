@@ -25,7 +25,8 @@ uses the same collector.
 - **Right click:** opens btop.
 
 The data comes from `scripts/llm-monitor.py`, which streams one JSON snapshot every two seconds. It only reads
-`/proc`, sysfs and the runtimes' local APIs and starts no other program (up to 0.3.1 it projected the
+`/proc`, sysfs (AMD GPUs), NVIDIA's NVML (`libnvidia-ml.so.1`, loaded in-process via `ctypes` on NVIDIA GPUs) and
+the runtimes' local APIs, and starts no other program (up to 0.3.1 it projected the
 context's VRAM with `llama-fit-params` from the llama-server's own folder, which whoever starts that server
 chooses, so that measurement is gone). It never starts or stops a runtime on its own. Only **Free GPU
 memory** (`scripts/free-gpu.sh`) does, when you click it: it stops the runtimes' systemd services, while LM
