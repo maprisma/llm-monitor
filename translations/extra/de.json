@@ -38,5 +38,12 @@
   "Cozy": "Gemütlich",
   "Terminal": "Terminal",
   "Disco": "Disco",
-  "Zen": "Zen"
+  "Zen": "Zen",
+  "Refresh interval": "Aktualisierung",
+  "Every {0} s": "Alle {0} s",
+  "How often the tray and panel update GPU, CPU, RAM and runtime figures. While this window is open it updates every 2 s.": "Wie oft Tray und Panel GPU-, CPU-, RAM- und Laufzeitwerte aktualisieren. Solange dieses Fenster offen ist, aktualisiert es alle 2 s.",
+  "Runtime API": "Laufzeit-API",
+  "Off": "Aus",
+  "Every {0} min": "Alle {0} Min.",
+  "How often model lists are asked from local servers (and right away when a model loads or unloads). Choose Off to stop all local HTTP requests; GPU, VRAM, CPU and RAM still update.": "Wie oft Modelllisten von lokalen Servern abgefragt werden (und sofort, wenn ein Modell geladen oder entladen wird). Mit Aus werden alle lokalen HTTP-Anfragen gestoppt; GPU, VRAM, CPU und RAM aktualisieren weiter."
 }

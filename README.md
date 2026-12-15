@@ -24,11 +24,14 @@ uses the same collector.
     never run, until you click the button.
 - **Right click:** opens btop.
 
-The data comes from `scripts/llm-monitor.py`, which streams one JSON snapshot every two seconds. It only reads
-`/proc`, sysfs (AMD GPUs), NVIDIA's NVML (`libnvidia-ml.so.1`, loaded in-process via `ctypes` on NVIDIA GPUs) and
-the runtimes' local APIs, and starts no other program (up to 0.3.1 it projected the
+The data comes from `scripts/llm-monitor.py`, which streams one JSON snapshot per **Refresh interval** (5 seconds
+by default; configurable in Settings from 2 to 60 seconds, 2 seconds while the window or popup is open). It only
+reads `/proc`, sysfs (AMD GPUs), NVIDIA's NVML (`libnvidia-ml.so.1`, loaded in-process via `ctypes` on NVIDIA GPUs)
+and (unless disabled) the runtimes' local APIs, and starts no other program (up to 0.3.1 it projected the
 context's VRAM with `llama-fit-params` from the llama-server's own folder, which whoever starts that server
-chooses, so that measurement is gone). It never starts or stops a runtime on its own. Only **Free GPU
+chooses, so that measurement is gone). Model lists are cached per **Runtime API** (every 1 minute by default;
+configurable from 30 s to 10 min, or **Off** to stop all local HTTP requests and port probes while GPU, VRAM, CPU,
+RAM and connected clients keep updating). It never starts or stops a runtime on its own. Only **Free GPU
 memory** (`scripts/free-gpu.sh`) does, when you click it: it stops the runtimes' systemd services, while LM
 Studio keeps running and unloads its models. Its notification, in the interface language, says what was
 stopped and what could not be (plain text, no markup).
@@ -107,8 +110,9 @@ in the applet popup, window, or tray menu to select System or one of the eight
 built-in languages. Changes apply immediately (other running interfaces refresh
 with their next collector update). The setting is saved in
 `$XDG_CONFIG_HOME/maprisma-llm-monitor/config.json`, or
-`~/.config/maprisma-llm-monitor/config.json` by default. The same file holds the F12 and Corners settings,
-the **App skin** (`"skin"`: Native, Synthwave, Cozy, Terminal, Disco or Zen; Native follows the desktop theme)
+`~/.config/maprisma-llm-monitor/config.json` by default. The same file holds the F12, Corners, **Refresh interval**
+(`"refresh_interval"`: 2, 5, 10, 30 or 60 s), **Runtime API** (`"api_poll_interval"`: 0 for Off, or 30, 60, 120,
+300, 600 s), **App skin** (`"skin"`: Native, Synthwave, Cozy, Terminal, Disco or Zen; Native follows the desktop theme)
 and the `--window` window's last size and position (`"window_size"`, `"window_position"`); files without them stay
 valid. The file is written through a new temporary file beside it (`0600`, then renamed into place).
 

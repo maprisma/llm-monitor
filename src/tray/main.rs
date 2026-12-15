@@ -1,10 +1,13 @@
 mod model;
 use maprisma_kit_tray::{Event, Look, MenuItem, Status, Tray, watch::FileStamp, window::AppWindow};
-use maprisma_llm_monitor::{script_path, i18n::{tr, set_language, language_options}};
+use maprisma_llm_monitor::{
+    api_poll_interval_setting, refresh_interval_setting, script_path,
+    i18n::{tr, set_language, language_options},
+};
 use model::Action;
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::sync::mpsc;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::sync::{mpsc, watch};
 
 const ICON: &str = "io.github.ubruckhaus.CosmicMaprismaLlmMonitor-symbolic";
 /// A model is loaded: the chip in the theme accent (ColorScheme-Highlight).
@@ -61,23 +64,47 @@ fn config_path() -> std::path::PathBuf {
         .unwrap_or_else(|| std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"))
         .join("maprisma-llm-monitor/config.json")
 }
-async fn collect(tx: mpsc::Sender<(String, &'static str, Status)>) {
+async fn collect(tx: mpsc::Sender<(String, &'static str, Status)>, mut poll_rx: watch::Receiver<(u64, u64)>) {
     loop {
+        let (interval, list_interval) = *poll_rx.borrow_and_update();
         if let Some(script) = script_path("llm-monitor.py") {
             if let Ok(mut child) = tokio::process::Command::new("python3")
                 .arg("-I")
                 .arg(script)
-                .stdin(std::process::Stdio::null())
+                .arg("--interval")
+                .arg(interval.to_string())
+                .arg("--list-interval")
+                .arg(list_interval.to_string())
+                .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::null())
                 .kill_on_drop(true)
                 .spawn()
             {
+                let mut stdin = child.stdin.take();
                 let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-                while let Ok(Some(line)) = lines.next_line().await {
-                    if let Ok(stats) = serde_json::from_str::<serde_json::Value>(&line) {
-                        if tx.send((model::tooltip(&stats), model::icon_for(&stats), model::status_for(&stats))).await.is_err() {
-                            return;
+                loop {
+                    tokio::select! {
+                        changed = poll_rx.changed() => {
+                            if changed.is_ok() {
+                                let (iv, lv) = *poll_rx.borrow_and_update();
+                                if let Some(ref mut input) = stdin {
+                                    let cmd = format!("interval {iv}\nlist-interval {lv}\n");
+                                    if input.write_all(cmd.as_bytes()).await.is_err() || input.flush().await.is_err() {
+                                        stdin = None;
+                                    }
+                                }
+                            }
+                        }
+                        line = lines.next_line() => match line {
+                            Ok(Some(line)) => {
+                                if let Ok(stats) = serde_json::from_str::<serde_json::Value>(&line) {
+                                    if tx.send((model::tooltip(&stats), model::icon_for(&stats), model::status_for(&stats))).await.is_err() {
+                                        return;
+                                    }
+                                }
+                            }
+                            _ => break,
                         }
                     }
                 }
@@ -104,9 +131,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         &["--window"],
     );
     let (stats_tx, mut stats_rx) = mpsc::channel(2);
-    let collector = tokio::spawn(collect(stats_tx));
-    // The menu (its texts read the language from config.json) is rebuilt only after that file
-    // changed, not with every snapshot (every 2 s).
+    let (poll_tx, poll_rx) = watch::channel((refresh_interval_setting(), api_poll_interval_setting()));
+    let collector = tokio::spawn(collect(stats_tx, poll_rx));
+    // The menu (its texts read the language from config.json) and collector intervals are
+    // updated only after config.json changes.
     let mut config = FileStamp::new(config_path());
     let mut language_tick = tokio::time::interval(Duration::from_secs(2));
     language_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -114,6 +142,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tokio::select! {
             _ = language_tick.tick() => {
                 if config.changed() {
+                    let _ = poll_tx.send((refresh_interval_setting(), api_poll_interval_setting()));
                     relabel(&tray).await?;
                 }
             }

@@ -10,7 +10,11 @@
 // starts or stops a runtime.
 
 use maprisma_kit::{AppInfo, corners, look, shot, skin, update, update_ui, window_size};
-use maprisma_llm_monitor::{script_path, i18n::{tr, trf, language_options, set_language, read_pref, write_pref}};
+use maprisma_llm_monitor::{
+    API_POLL_CHOICES, API_POLL_DEFAULT, REFRESH_CHOICES, REFRESH_DEFAULT,
+    api_poll_interval_setting, refresh_interval_setting, script_path,
+    i18n::{tr, trf, language_options, set_language, read_pref, write_pref},
+};
 use cosmic::app::ApplicationExt;
 mod window_mode;
 use std::process::Stdio;
@@ -30,7 +34,7 @@ use cosmic::widget::rectangle_tracker::{RectangleTracker, RectangleUpdate, recta
 use cosmic::widget::{Id, autosize, button, column, container, divider, icon, mouse_area, row, scrollable, space, text};
 use cosmic::{Element, theme};
 use serde_json::Value;
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 const APP_ID: &str = "io.github.ubruckhaus.CosmicMaprismaLlmMonitor";
 const UPDATE_APP_TRAY: update::UpdateApp = update::UpdateApp::new(
@@ -89,6 +93,8 @@ const ICON: &str = "io.github.ubruckhaus.CosmicMaprismaLlmMonitor-symbolic";
 const ICON_OFF: &str = "io.github.ubruckhaus.CosmicMaprismaLlmMonitor-off-symbolic";
 static AUTOSIZE_ID: LazyLock<Id> = LazyLock::new(|| Id::new("llm-monitor-autosize"));
 static NOTE_ID: LazyLock<Id> = LazyLock::new(Id::unique);
+static COLLECTOR_POLL: LazyLock<tokio::sync::watch::Sender<(u64, u64)>> =
+    LazyLock::new(|| tokio::sync::watch::channel((REFRESH_DEFAULT, API_POLL_DEFAULT)).0);
 // F12 pictures go to ~/Pictures/<this>/ (the app's name, the same in every language).
 const SHOT_APP: AppInfo = AppInfo::new(APP_ID, "Maprisma LLM Monitor");
 
@@ -418,6 +424,10 @@ struct Monitor<const WINDOW_MODE: bool> {
     corners_open: bool,
     skin: String,
     skin_open: bool,
+    refresh_interval: u64,
+    refresh_open: bool,
+    api_poll_interval: u64,
+    api_poll_open: bool,
     cached_theme: Option<cosmic::Theme>,
     setting_error: bool,
     resize: window_size::Debounce,
@@ -456,6 +466,10 @@ enum Message {
     Corners(String),
     ToggleSkin,
     SetSkin(String),
+    ToggleRefreshInterval,
+    SetRefreshInterval(u64),
+    ToggleApiPollInterval,
+    SetApiPollInterval(u64),
     Update(update_ui::UpdateMsg),
 }
 
@@ -549,6 +563,15 @@ fn skin_setting() -> String {
 }
 
 impl<const WINDOW_MODE: bool> Monitor<WINDOW_MODE> {
+    fn sync_collector_poll(&self) {
+        let effective = if self.window_mode || self.popup.is_some() {
+            self.refresh_interval.min(2)
+        } else {
+            self.refresh_interval
+        };
+        let _ = COLLECTOR_POLL.send((effective, self.api_poll_interval));
+    }
+
     fn rebuild_cached_theme(&mut self) {
         self.cached_theme = skin::theme(&self.skin, &self.corners);
     }
@@ -935,7 +958,17 @@ impl<const WINDOW_MODE: bool> cosmic::Application for Monitor<WINDOW_MODE> {
         let mut core = core;
         look::solid(&mut core);
         let window_mode = WINDOW_MODE;
-        let mut app = Self { core, window_mode, shot_key: shot_key_setting(), corners: corners_setting(), skin: skin_setting(), ..Default::default() };
+        let mut app = Self {
+            core,
+            window_mode,
+            shot_key: shot_key_setting(),
+            corners: corners_setting(),
+            skin: skin_setting(),
+            refresh_interval: refresh_interval_setting(),
+            api_poll_interval: api_poll_interval_setting(),
+            ..Default::default()
+        };
+        app.sync_collector_poll();
         app.task_manager = find_task_manager();
         // Debug builds only: start on the settings page (for off-screen screenshots).
         app.settings_open = cfg!(debug_assertions) && std::env::var("MAPRISMA_SHOT_PAGE").as_deref() == Ok("settings");
@@ -1035,7 +1068,7 @@ impl<const WINDOW_MODE: bool> cosmic::Application for Monitor<WINDOW_MODE> {
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Language(code) => { self.language_error = set_language(&code).is_err(); self.language_open = false; }
-            Message::ToggleLanguage => { self.language_open = !self.language_open; self.corners_open = false; self.skin_open = false; }
+            Message::ToggleLanguage => { self.language_open = !self.language_open; self.corners_open = false; self.skin_open = false; self.refresh_open = false; self.api_poll_open = false; }
             Message::ShotKey(id) => {
                 let shown = if self.window_mode { self.core.main_window_id() == Some(id) } else { self.popup == Some(id) };
                 if self.shot_key && shown && self.shot == shot::Phase::Idle {
@@ -1066,9 +1099,9 @@ impl<const WINDOW_MODE: bool> cosmic::Application for Monitor<WINDOW_MODE> {
             Message::NoteDone => return self.finish_note(true),
             Message::Escape(id) => {
                 let shown = if self.window_mode { self.core.main_window_id() == Some(id) } else { self.popup == Some(id) };
-                match esc_step(self.shot.open(), self.language_open || self.corners_open || self.skin_open || self.updater.menu_open, self.settings_open, shown) {
+                match esc_step(self.shot.open(), self.language_open || self.corners_open || self.skin_open || self.refresh_open || self.api_poll_open || self.updater.menu_open, self.settings_open, shown) {
                     EscStep::Note => return self.finish_note(false),
-                    EscStep::Menus => { self.language_open = false; self.corners_open = false; self.skin_open = false; self.updater.menu_open = false; }
+                    EscStep::Menus => { self.language_open = false; self.corners_open = false; self.skin_open = false; self.refresh_open = false; self.api_poll_open = false; self.updater.menu_open = false; }
                     EscStep::Back => self.settings_open = false,
                     // Like the window's own close (the tray keeps running); the popup like a click on the icon.
                     EscStep::Close if self.window_mode => { self.save_size(true); return cosmic::iced::exit(); }
@@ -1088,7 +1121,7 @@ impl<const WINDOW_MODE: bool> cosmic::Application for Monitor<WINDOW_MODE> {
                 self.setting_error = write_pref("screenshot_key", Some(on.into())).is_err();
                 self.shot_key = on;
             }
-            Message::ToggleCorners => { self.corners_open = !self.corners_open; self.language_open = false; self.skin_open = false; }
+            Message::ToggleCorners => { self.corners_open = !self.corners_open; self.language_open = false; self.skin_open = false; self.refresh_open = false; self.api_poll_open = false; }
             Message::Corners(choice) => {
                 let choice = corners::normalize(&choice);
                 // "Like the desktop" is the default: no key in config.json.
@@ -1100,7 +1133,7 @@ impl<const WINDOW_MODE: bool> cosmic::Application for Monitor<WINDOW_MODE> {
                 self.rebuild_cached_theme();
                 if self.window_mode { return self.apply_window_theme(); }
             }
-            Message::ToggleSkin => { self.skin_open = !self.skin_open; self.language_open = false; self.corners_open = false; }
+            Message::ToggleSkin => { self.skin_open = !self.skin_open; self.language_open = false; self.corners_open = false; self.refresh_open = false; self.api_poll_open = false; }
             Message::SetSkin(selected) => {
                 let selected = skin::normalize(&selected);
                 self.setting_error = write_pref(skin::KEY, (selected != "native").then(|| Value::from(selected))).is_err();
@@ -1108,6 +1141,36 @@ impl<const WINDOW_MODE: bool> cosmic::Application for Monitor<WINDOW_MODE> {
                 self.skin_open = false;
                 self.rebuild_cached_theme();
                 if self.window_mode { return self.apply_window_theme(); }
+            }
+            Message::ToggleRefreshInterval => {
+                self.refresh_open = !self.refresh_open;
+                self.language_open = false;
+                self.corners_open = false;
+                self.skin_open = false;
+                self.api_poll_open = false;
+            }
+            Message::SetRefreshInterval(seconds) => {
+                let seconds = if REFRESH_CHOICES.contains(&seconds) { seconds } else { REFRESH_DEFAULT };
+                let value = (seconds != REFRESH_DEFAULT).then(|| Value::from(seconds));
+                self.setting_error = write_pref("refresh_interval", value).is_err();
+                self.refresh_interval = seconds;
+                self.refresh_open = false;
+                self.sync_collector_poll();
+            }
+            Message::ToggleApiPollInterval => {
+                self.api_poll_open = !self.api_poll_open;
+                self.language_open = false;
+                self.corners_open = false;
+                self.skin_open = false;
+                self.refresh_open = false;
+            }
+            Message::SetApiPollInterval(seconds) => {
+                let seconds = if API_POLL_CHOICES.contains(&seconds) { seconds } else { API_POLL_DEFAULT };
+                let value = (seconds != API_POLL_DEFAULT).then(|| Value::from(seconds));
+                self.setting_error = write_pref("api_poll_interval", value).is_err();
+                self.api_poll_interval = seconds;
+                self.api_poll_open = false;
+                self.sync_collector_poll();
             }
             Message::CheckClose => {
                 if *window_mode::CLOSE.borrow() { self.save_size(true); return cosmic::iced::exit(); }
@@ -1122,6 +1185,13 @@ impl<const WINDOW_MODE: bool> cosmic::Application for Monitor<WINDOW_MODE> {
                 if restyle { corners::set_current(&corners); self.corners = corners; }
                 let skin = skin_setting();
                 if skin != self.skin { self.skin = skin; restyle = true; }
+                let refresh = refresh_interval_setting();
+                let api_poll = api_poll_interval_setting();
+                if refresh != self.refresh_interval || api_poll != self.api_poll_interval {
+                    self.refresh_interval = refresh;
+                    self.api_poll_interval = api_poll;
+                    self.sync_collector_poll();
+                }
                 if restyle {
                     self.rebuild_cached_theme();
                 }
@@ -1191,6 +1261,8 @@ impl<const WINDOW_MODE: bool> cosmic::Application for Monitor<WINDOW_MODE> {
                 self.language_open = false;
                 self.corners_open = false;
                 self.skin_open = false;
+                self.refresh_open = false;
+                self.api_poll_open = false;
                 self.updater.menu_open = false;
             }
             Message::Update(msg) => {
@@ -1376,6 +1448,7 @@ impl<const WINDOW_MODE: bool> Monitor<WINDOW_MODE> {
     }
 
     fn popup_closed(&mut self) -> Task<Message> {
+        self.sync_collector_poll();
         if std::mem::take(&mut self.capturing) && self.shot == shot::Phase::Busy {
             self.shot = shot::Phase::Idle;
         }
@@ -1433,6 +1506,46 @@ impl<const WINDOW_MODE: bool> Monitor<WINDOW_MODE> {
             tr("F12 saves a screenshot"),
             cosmic::widget::toggler(self.shot_key).on_toggle(Message::SetShotKey).into(),
         ));
+        let refresh_label = |seconds: u64| trf("Every {0} s", &[seconds.to_string()]);
+        page = page.push(padded_control(column![
+            row![
+                text::body(tr("Refresh interval")),
+                space::horizontal().width(Length::Fill),
+                choice(refresh_label(self.refresh_interval), self.refresh_open, Message::ToggleRefreshInterval),
+            ].spacing(12).align_y(Alignment::Center),
+            dim(tr("How often the tray and panel update GPU, CPU, RAM and runtime figures. While this window is open it updates every 2 s.")),
+        ].spacing(4)));
+        if self.refresh_open {
+            for seconds in REFRESH_CHOICES {
+                let label = refresh_label(seconds);
+                let label = if self.refresh_interval == seconds { format!("✓ {label}") } else { label };
+                page = page.push(menu_button(text::body(label)).on_press(Message::SetRefreshInterval(seconds)));
+            }
+        }
+        let api_poll_label = |seconds: u64| {
+            if seconds == 0 {
+                tr("Off")
+            } else if seconds >= 60 {
+                trf("Every {0} min", &[(seconds / 60).to_string()])
+            } else {
+                trf("Every {0} s", &[seconds.to_string()])
+            }
+        };
+        page = page.push(padded_control(column![
+            row![
+                text::body(tr("Runtime API")),
+                space::horizontal().width(Length::Fill),
+                choice(api_poll_label(self.api_poll_interval), self.api_poll_open, Message::ToggleApiPollInterval),
+            ].spacing(12).align_y(Alignment::Center),
+            dim(tr("How often model lists are asked from local servers (and right away when a model loads or unloads). Choose Off to stop all local HTTP requests; GPU, VRAM, CPU and RAM still update.")),
+        ].spacing(4)));
+        if self.api_poll_open {
+            for seconds in API_POLL_CHOICES {
+                let label = api_poll_label(seconds);
+                let label = if self.api_poll_interval == seconds { format!("✓ {label}") } else { label };
+                page = page.push(menu_button(text::body(label)).on_press(Message::SetApiPollInterval(seconds)));
+            }
+        }
         let desktop = corners::desktop_radius().round().to_string();
         let corner_choices = [
             ("desktop", trf("Like the desktop ({0} px)", &[desktop])),
@@ -1528,26 +1641,51 @@ impl<const WINDOW_MODE: bool> Monitor<WINDOW_MODE> {
 
 // Streams the collector's snapshots; starts it again RESTART_DELAY after it exits.
 async fn run_collector(output: &mut mpsc::Sender<Message>) {
+    let mut poll_rx = COLLECTOR_POLL.subscribe();
     loop {
+        let (interval, list_interval) = *poll_rx.borrow_and_update();
         if let Some(script) = script_path("llm-monitor.py") {
             let child = tokio::process::Command::new("python3")
                 .arg("-I")
                 .arg(&script)
-                .stdin(Stdio::null())
+                .arg("--interval")
+                .arg(interval.to_string())
+                .arg("--list-interval")
+                .arg(list_interval.to_string())
+                .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
                 .kill_on_drop(true)
                 .spawn();
             if let Ok(mut child) = child {
+                let mut stdin = child.stdin.take();
                 if let Some(stdout) = child.stdout.take() {
                     let mut lines = BufReader::new(stdout).lines();
-                    while let Ok(Some(line)) = lines.next_line().await {
-                        // A partial line while the collector exits is skipped.
-                        if let Ok(stats) = serde_json::from_str::<Value>(&line)
-                            && stats.get("error").is_none()
-                            && output.send(Message::Stats(stats)).await.is_err()
-                        {
-                            return;
+                    loop {
+                        tokio::select! {
+                            changed = poll_rx.changed() => {
+                                if changed.is_ok() {
+                                    let (iv, lv) = *poll_rx.borrow_and_update();
+                                    if let Some(ref mut input) = stdin {
+                                        let cmd = format!("interval {iv}\nlist-interval {lv}\n");
+                                        if input.write_all(cmd.as_bytes()).await.is_err() || input.flush().await.is_err() {
+                                            stdin = None;
+                                        }
+                                    }
+                                }
+                            }
+                            line = lines.next_line() => match line {
+                                Ok(Some(line)) => {
+                                    // A partial line while the collector exits is skipped.
+                                    if let Ok(stats) = serde_json::from_str::<Value>(&line)
+                                        && stats.get("error").is_none()
+                                        && output.send(Message::Stats(stats)).await.is_err()
+                                    {
+                                        return;
+                                    }
+                                }
+                                _ => break,
+                            }
                         }
                     }
                 }

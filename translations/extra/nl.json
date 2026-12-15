@@ -38,5 +38,12 @@
   "Cozy": "Gezellig",
   "Terminal": "Terminal",
   "Disco": "Disco",
-  "Zen": "Zen"
+  "Zen": "Zen",
+  "Refresh interval": "Verversinterval",
+  "Every {0} s": "Elke {0} s",
+  "How often the tray and panel update GPU, CPU, RAM and runtime figures. While this window is open it updates every 2 s.": "Hoe vaak het systeemvak en paneel GPU-, CPU-, RAM- en runtimecijfers verversen. Zolang dit venster open is, ververst het elke 2 s.",
+  "Runtime API": "Runtime-API",
+  "Off": "Uit",
+  "Every {0} min": "Elke {0} min",
+  "How often model lists are asked from local servers (and right away when a model loads or unloads). Choose Off to stop all local HTTP requests; GPU, VRAM, CPU and RAM still update.": "Hoe vaak modellijsten bij lokale servers worden opgevraagd (en meteen wanneer een model wordt geladen of ontladen). Kies Uit om alle lokale HTTP-verzoeken te stoppen; GPU, VRAM, CPU en RAM blijven bijwerken."
 }
