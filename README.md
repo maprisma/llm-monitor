@@ -85,6 +85,12 @@ env -u DISPLAY -u WAYLAND_DISPLAY python3 -m unittest discover -s tests
 
 MIT license.
 
+## Windows
+
+A standalone, portable Windows (x64) desktop & system-tray build lives in `windows_app/` (Rust/`eframe` — no Python runtime required). It shares the 8-language translations, tracks **NVIDIA** GPUs via `nvml.dll` and **AMD / Intel** GPUs via Windows Registry + PDH performance counters, queries local **llama.cpp**, **Ollama**, **LM Studio**, and **vLLM** APIs (configurable or `Off`), and includes **Free GPU memory** and **Open TaskManager** actions.
+
+Download `Maprisma-LLM-Monitor-Windows-x64.zip` from GitHub Releases, extract it, and run `Maprisma-LLM-Monitor.exe` (or build from `windows_app/` with `cargo build --release`).
+
 ## KDE Plasma
 
 On KDE Plasma 6.8 (Wayland), run `./install.sh`, then open **Maprisma LLM Monitor**

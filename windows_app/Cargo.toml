@@ -1,0 +1,42 @@
+[workspace]
+
+[package]
+name = "maprisma-llm-monitor-win"
+version = "0.4.0"
+edition = "2021"
+license = "MIT"
+description = "Windows desktop and system-tray monitor for local LLMs: GPU memory, context use and runtimes"
+
+[[bin]]
+name = "Maprisma-LLM-Monitor"
+path = "src/main.rs"
+
+[dependencies]
+dirs = "5"
+eframe = { version = "0.29", default-features = false, features = ["default_fonts", "glow"] }
+egui = "0.29"
+nvml-wrapper = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sys-locale = "0.3"
+sysinfo = "0.33"
+ureq = { version = "2", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+tray-icon = "0.19"
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_System_Performance",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(windows)'.build-dependencies]
+winres = "0.1"
+
+[profile.release]
+lto = "thin"
+strip = true
+codegen-units = 1
