@@ -2,8 +2,10 @@
 //! for 64-bit VRAM size + adapter name and PDH performance counters for live
 //! VRAM usage, per-PID VRAM, and GPU utilization.
 
+#[cfg(not(windows))]
 use std::collections::HashMap;
 
+#[cfg(not(windows))]
 use crate::model::GpuStats;
 
 #[cfg(not(windows))]

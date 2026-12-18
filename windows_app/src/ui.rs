@@ -950,7 +950,7 @@ fn apply_visuals(ctx: &egui::Context, _config: &Config) {
 
 #[cfg(windows)]
 fn enable_dark_titlebar(cc: &eframe::CreationContext<'_>) {
-    use eframe::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
     if let Ok(handle) = cc.window_handle() {
         if let RawWindowHandle::Win32(h) = handle.as_raw() {
