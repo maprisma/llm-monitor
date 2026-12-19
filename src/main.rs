@@ -422,6 +422,7 @@ struct Monitor<const WINDOW_MODE: bool> {
     shot_key: bool,
     corners: String,
     corners_open: bool,
+    app_skin: String,
     skin: String,
     skin_open: bool,
     refresh_interval: u64,
@@ -559,7 +560,7 @@ fn corners_setting() -> String {
 }
 
 fn skin_setting() -> String {
-    skin::normalize(read_pref(skin::KEY).as_ref().and_then(Value::as_str).unwrap_or("")).to_string()
+    skin::normalize_app(read_pref(skin::KEY).as_ref().and_then(Value::as_str)).to_string()
 }
 
 impl<const WINDOW_MODE: bool> Monitor<WINDOW_MODE> {
@@ -958,12 +959,15 @@ impl<const WINDOW_MODE: bool> cosmic::Application for Monitor<WINDOW_MODE> {
         let mut core = core;
         look::solid(&mut core);
         let window_mode = WINDOW_MODE;
+        let app_skin = skin_setting();
+        let resolved_skin = skin::resolve_app_skin(Some(&app_skin)).to_string();
         let mut app = Self {
             core,
             window_mode,
             shot_key: shot_key_setting(),
             corners: corners_setting(),
-            skin: skin_setting(),
+            app_skin,
+            skin: resolved_skin,
             refresh_interval: refresh_interval_setting(),
             api_poll_interval: api_poll_interval_setting(),
             ..Default::default()
@@ -1135,9 +1139,10 @@ impl<const WINDOW_MODE: bool> cosmic::Application for Monitor<WINDOW_MODE> {
             }
             Message::ToggleSkin => { self.skin_open = !self.skin_open; self.language_open = false; self.corners_open = false; self.refresh_open = false; self.api_poll_open = false; }
             Message::SetSkin(selected) => {
-                let selected = skin::normalize(&selected);
-                self.setting_error = write_pref(skin::KEY, (selected != "native").then(|| Value::from(selected))).is_err();
-                self.skin = selected.to_string();
+                let app_skin = skin::normalize_app(Some(&selected));
+                self.setting_error = write_pref(skin::KEY, (app_skin != skin::FOLLOW).then(|| Value::from(app_skin))).is_err();
+                self.app_skin = app_skin.to_string();
+                self.skin = skin::resolve_app_skin(Some(app_skin)).to_string();
                 self.skin_open = false;
                 self.rebuild_cached_theme();
                 if self.window_mode { return self.apply_window_theme(); }
@@ -1183,7 +1188,9 @@ impl<const WINDOW_MODE: bool> cosmic::Application for Monitor<WINDOW_MODE> {
                 let corners = corners_setting();
                 let mut restyle = corners != self.corners;
                 if restyle { corners::set_current(&corners); self.corners = corners; }
-                let skin = skin_setting();
+                let app_skin = skin_setting();
+                self.app_skin = app_skin;
+                let skin = skin::resolve_app_skin(Some(&self.app_skin)).to_string();
                 if skin != self.skin { self.skin = skin; restyle = true; }
                 let refresh = refresh_interval_setting();
                 let api_poll = api_poll_interval_setting();
@@ -1207,7 +1214,12 @@ impl<const WINDOW_MODE: bool> cosmic::Application for Monitor<WINDOW_MODE> {
                 return look;
             }
             Message::LookRefreshed(changed) => {
-                if changed {
+                let skin = skin::resolve_app_skin(Some(&self.app_skin)).to_string();
+                let skin_changed = skin != self.skin;
+                if skin_changed {
+                    self.skin = skin;
+                }
+                if changed || skin_changed {
                     self.rebuild_cached_theme();
                     if self.window_mode {
                         return self.apply_window_theme();
@@ -1565,14 +1577,14 @@ impl<const WINDOW_MODE: bool> Monitor<WINDOW_MODE> {
             row![
                 text::body(tr("App skin")),
                 space::horizontal().width(Length::Fill),
-                choice(skin::label(&self.skin, tr), self.skin_open, Message::ToggleSkin),
+                choice(skin::label(&self.app_skin, tr), self.skin_open, Message::ToggleSkin),
             ].spacing(12).align_y(Alignment::Center),
             dim(tr("Visual accent for cards and borders; Native keeps your desktop theme untouched.")),
         ].spacing(4)));
         if self.skin_open {
-            for name in skin::SKINS {
+            for name in skin::APP_SKINS {
                 let label = skin::label(name, tr);
-                let label = if self.skin == name { format!("✓ {label}") } else { label };
+                let label = if self.app_skin == name { format!("✓ {label}") } else { label };
                 let row_content: Element<Message> = if let Some(style) = skin::style(name) {
                     row![swatch(fill(style.accent, 5.0)), text::body(label)]
                         .spacing(8).align_y(Alignment::Center).into()
