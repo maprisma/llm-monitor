@@ -1335,6 +1335,49 @@ fn parse_strata_telemetry(val: &Value) -> Option<ModelInfo> {
                 generating = true;
             }
         }
+        // With --batch N, a single request takes Strata's solo path while all batch slots stay idle/0.
+        if context_used.unwrap_or(0) == 0 {
+            let reqs = work
+                .and_then(|w| w.get("requests"))
+                .and_then(|r| r.as_array());
+            if let Some(reqs) = reqs.filter(|a| !a.is_empty()) {
+                let bounded = reqs.len().min(50);
+                let totals_out = val
+                    .get("totals")
+                    .and_then(|t| t.get("output_tokens"))
+                    .and_then(|n| n.as_u64());
+                let counter_val = rates
+                    .and_then(|r| r.get("output_tokens_server_counter"))
+                    .and_then(|n| n.as_u64());
+                let in_flight = match (counter_val, totals_out) {
+                    (Some(c), Some(t)) if c >= t && bounded == 1 => c - t,
+                    _ => 0,
+                };
+                let mut req_max = 0u64;
+                for row in reqs.iter().take(50) {
+                    let pt = row.get("prompt_tokens").and_then(|n| n.as_u64()).unwrap_or(0);
+                    let gen = row.get("generated").and_then(|n| n.as_u64()).unwrap_or(in_flight);
+                    req_max = req_max.max(pt.saturating_add(gen));
+                }
+                if req_max > 0 {
+                    context_used = Some(req_max);
+                    generating = true;
+                }
+            } else if let Some(last) = val
+                .get("recent")
+                .and_then(|r| r.as_array())
+                .and_then(|a| a.first())
+            {
+                let last_used = last
+                    .get("prompt_tokens")
+                    .and_then(|n| n.as_u64())
+                    .unwrap_or(0)
+                    .saturating_add(last.get("output_tokens").and_then(|n| n.as_u64()).unwrap_or(0));
+                if last_used > 0 {
+                    context_used = Some(last_used);
+                }
+            }
+        }
         if let (Some(used), Some(total)) = (context_used, context_total) {
             context_used = Some(used.min(total));
         }
@@ -1916,5 +1959,35 @@ mod tests {
             },
         ];
         assert_eq!(strata_model_from_cmdline(&procs), Some("real".to_string()));
+    }
+
+    #[test]
+    fn strata_solo_path_context_falls_back_to_requests_and_recent() {
+        let active_tel: Value = serde_json::json!({
+            "model": {"id": "coder-iq1_m", "loaded": true, "context": 131072},
+            "work": {
+                "active": 1,
+                "slots": [{"slot": 0, "state": "idle", "held_tokens": 0}],
+                "requests": [{"id": "r1", "state": "reading", "prompt_tokens": 500, "generated": null}]
+            },
+            "rates": {"answer_tok_s": 89.4, "output_tokens_server_counter": 847},
+            "totals": {"output_tokens": 789}
+        });
+        let m1 = parse_strata_telemetry(&active_tel).unwrap();
+        assert_eq!(m1.context_used, Some(558));
+        assert!(m1.generating);
+
+        let idle_tel: Value = serde_json::json!({
+            "model": {"id": "coder-iq1_m", "loaded": true, "context": 131072},
+            "work": {
+                "active": 0,
+                "slots": [{"slot": 0, "state": "idle", "held_tokens": 0}],
+                "requests": []
+            },
+            "recent": [{"id": "r1", "prompt_tokens": 7438, "output_tokens": 381}]
+        });
+        let m2 = parse_strata_telemetry(&idle_tel).unwrap();
+        assert_eq!(m2.context_used, Some(7819));
+        assert!(!m2.generating);
     }
 }
