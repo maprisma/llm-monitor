@@ -17,7 +17,7 @@
   "Could not stop: {0}.": "Não foi possível parar: {0}.",
   "Could not check: {0} (systemctl --user did not answer).": "Não foi possível verificar: {0} (systemctl --user não respondeu).",
   "Stopped: {0}.": "Parado: {0}.",
-  "No llama-server, Ollama or vLLM user service and no LM Studio models are running. Servers started by hand must be stopped where they run.": "Nenhum serviço de usuário llama-server, Ollama ou vLLM nem modelo do LM Studio está em execução. Servidores iniciados manualmente devem ser parados onde estão rodando.",
+  "No llama-server, Ollama, vLLM or Strata user service and no LM Studio or Strata models are running. Servers started by hand must be stopped where they run.": "Nenhum serviço de usuário llama-server, Ollama, vLLM ou Strata nem modelo do LM Studio ou Strata está em execução. Servidores iniciados manualmente devem ser parados onde estão rodando.",
   "F12 saves a screenshot": "F12 guarda uma captura de ecrã",
   "Screenshot saved": "Captura guardada",
   "Saved as {0}": "Guardada como {0}",

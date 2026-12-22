@@ -17,7 +17,7 @@
   "Could not stop: {0}.": "Nie udało się zatrzymać: {0}.",
   "Could not check: {0} (systemctl --user did not answer).": "Nie udało się sprawdzić: {0} (systemctl --user nie odpowiedział).",
   "Stopped: {0}.": "Zatrzymano: {0}.",
-  "No llama-server, Ollama or vLLM user service and no LM Studio models are running. Servers started by hand must be stopped where they run.": "Nie działają żadne usługi użytkownika llama-server, Ollama ani vLLM ani modele LM Studio. Serwery uruchomione ręcznie trzeba zatrzymać tam, gdzie działają.",
+  "No llama-server, Ollama, vLLM or Strata user service and no LM Studio or Strata models are running. Servers started by hand must be stopped where they run.": "Nie działają żadne usługi użytkownika llama-server, Ollama, vLLM ani Strata ani modele LM Studio lub Strata. Serwery uruchomione ręcznie trzeba zatrzymać tam, gdzie działają.",
   "F12 saves a screenshot": "F12 zapisuje zrzut ekranu",
   "Screenshot saved": "Zrzut ekranu zapisany",
   "Saved as {0}": "Zapisano jako {0}",

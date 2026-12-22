@@ -3,7 +3,7 @@
 **See at a glance when a local LLM is using your GPU, how much it holds, how full its context is, and who is using it.**
 
 A native COSMIC panel applet (Rust/libcosmic) for people who run local models with **llama.cpp**, **Ollama**,
-**LM Studio** or **vLLM**. It is one of the [Maprisma](https://github.com/maprisma) apps and the COSMIC port of
+**LM Studio**, **vLLM** or **Strata**. It is one of the [Maprisma](https://github.com/maprisma) apps and the COSMIC port of
 the Omarchy bar widget [LLM Monitor](https://github.com/uBruckhaus/omarchy-llm-usage), which stays as it is. It
 uses the same collector.
 
@@ -16,7 +16,7 @@ uses the same collector.
   - **Output buffer:** the tokens of the reply being generated, against its limit, with the share used.
   - **GPU activity:** load, temperature and power, plus the generation speed in tokens per second.
   - **System:** CPU and RAM.
-  - **Runtimes:** llama.cpp, Ollama, LM Studio and vLLM, each with its state, model, context fill, VRAM, CPU, RAM
+  - **Runtimes:** llama.cpp, Ollama, LM Studio, vLLM and Strata, each with its state, model, context fill, VRAM, CPU, RAM
     and the programs connected to it.
   - **Free GPU memory** and **Open btop**.
   - **Open TaskManager:** shown only when a task manager is found, as `tmog` on your `PATH` or as an executable
@@ -87,7 +87,7 @@ MIT license.
 
 ## Windows
 
-A standalone, portable Windows (x64) desktop & system-tray build lives in `windows_app/` (Rust/`eframe` — no Python runtime required). It shares the 8-language translations, tracks **NVIDIA** GPUs via `nvml.dll` and **AMD / Intel** GPUs via Windows Registry + PDH performance counters, queries local **llama.cpp**, **Ollama**, **LM Studio**, and **vLLM** APIs (configurable or `Off`), and includes **Free GPU memory** and **Open TaskManager** actions.
+A standalone, portable Windows (x64) desktop & system-tray build lives in `windows_app/` (Rust/`eframe` — no Python runtime required). It shares the 8-language translations, tracks **NVIDIA** GPUs via `nvml.dll` and **AMD / Intel** GPUs via Windows Registry + PDH performance counters, queries local **llama.cpp**, **Ollama**, **LM Studio**, **vLLM**, and **Strata** APIs (configurable or `Off`), and includes **Free GPU memory** and **Open TaskManager** actions.
 
 Download `Maprisma-LLM-Monitor-Windows-x64.zip` from GitHub Releases, extract it, and run `Maprisma-LLM-Monitor.exe` (or build from `windows_app/` with `cargo build --release`).
 

@@ -166,7 +166,7 @@ pub fn notify(title: &str, body: &str) {
         _ => title.to_string(),
     };
     let body = if body.starts_with("No llama-server,") {
-        tr("No llama-server, Ollama or vLLM user service and no LM Studio models are running. Servers started by hand must be stopped where they run.")
+        tr("No llama-server, Ollama, vLLM or Strata user service and no LM Studio or Strata models are running. Servers started by hand must be stopped where they run.")
     } else {
         body.split(". ").map(|part| {
             let part = part.trim_end_matches('.');

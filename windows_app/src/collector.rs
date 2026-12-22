@@ -29,14 +29,16 @@ pub enum RuntimeId {
     Ollama,
     LmStudio,
     Vllm,
+    Strata,
 }
 
 impl RuntimeId {
-    pub const ALL: [RuntimeId; 4] = [
+    pub const ALL: [RuntimeId; 5] = [
         RuntimeId::LlamaCpp,
         RuntimeId::Ollama,
         RuntimeId::LmStudio,
         RuntimeId::Vllm,
+        RuntimeId::Strata,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -45,6 +47,7 @@ impl RuntimeId {
             RuntimeId::Ollama => "ollama",
             RuntimeId::LmStudio => "lmstudio",
             RuntimeId::Vllm => "vllm",
+            RuntimeId::Strata => "strata",
         }
     }
 
@@ -54,6 +57,7 @@ impl RuntimeId {
             RuntimeId::Ollama => "Ollama",
             RuntimeId::LmStudio => "LM Studio",
             RuntimeId::Vllm => "vLLM",
+            RuntimeId::Strata => "Strata",
         }
     }
 
@@ -63,6 +67,7 @@ impl RuntimeId {
             RuntimeId::Ollama => 11434,
             RuntimeId::LmStudio => 1234,
             RuntimeId::Vllm => 8000,
+            RuntimeId::Strata => 8080,
         }
     }
 }
@@ -167,9 +172,24 @@ struct SpeedTracker {
     max: Option<f64>,
     sum: f64,
     count: u64,
+    instance_id: Option<String>,
+    seen_recent: Vec<String>,
+    live_tps: Option<f64>,
 }
 
 impl SpeedTracker {
+    fn reset(&mut self) {
+        self.last_tokens = None;
+        self.last_time = None;
+        self.samples.clear();
+        self.min = None;
+        self.max = None;
+        self.sum = 0.0;
+        self.count = 0;
+        self.seen_recent.clear();
+        self.live_tps = None;
+    }
+
     fn observe_total(&mut self, tokens: f64, now: Instant) {
         if !tokens.is_finite() || tokens < 0.0 {
             return;
@@ -188,6 +208,20 @@ impl SpeedTracker {
         self.last_time = Some(now);
     }
 
+    fn observe_recent(&mut self, key: String, tps: f64) {
+        if !tps.is_finite() || tps <= 0.0 || tps > 1_000_000.0 {
+            return;
+        }
+        if self.seen_recent.iter().any(|s| s == &key) {
+            return;
+        }
+        self.seen_recent.push(key);
+        if self.seen_recent.len() > 128 {
+            self.seen_recent.remove(0);
+        }
+        self.push(tps);
+    }
+
     fn push(&mut self, tps: f64) {
         self.samples.push(tps);
         if self.samples.len() > 8 {
@@ -200,11 +234,11 @@ impl SpeedTracker {
     }
 
     fn report(&self) -> Option<SpeedStats> {
-        if self.count == 0 {
+        if self.count == 0 && self.live_tps.is_none() {
             return None;
         }
-        let current = self.samples.last().copied();
-        let avg = Some(self.sum / self.count as f64);
+        let current = self.live_tps.or_else(|| self.samples.last().copied());
+        let avg = (self.count > 0).then(|| self.sum / self.count as f64);
         Some(SpeedStats {
             current,
             min: self.min,
@@ -327,7 +361,7 @@ impl Collector {
 
         let installed = self.check_installed();
         let mut llm_pids: HashSet<u32> = HashSet::new();
-        let mut runtimes = Vec::with_capacity(4);
+        let mut runtimes = Vec::with_capacity(RuntimeId::ALL.len());
 
         for rt in RuntimeId::ALL {
             let procs = groups.remove(&rt).unwrap_or_default();
@@ -347,6 +381,9 @@ impl Collector {
                 self.poll_runtime_models(rt, &procs, &pids)
             } else {
                 self.api_cache.remove(&rt);
+                if rt == RuntimeId::Strata {
+                    self.speed.retain(|k, _| !k.starts_with("strata:"));
+                }
                 Vec::new()
             };
 
@@ -630,6 +667,59 @@ impl Collector {
                 }
                 models
             }
+            RuntimeId::Strata => {
+                let has_server = procs.iter().any(|p| is_strata_server_cmd(&p.cmd));
+                if has_server && self.config.api_poll_interval > 0 {
+                    let port = strata_port_from_cmdline(procs).unwrap_or(rt.default_port());
+                    if let Some(tel_txt) = self.http_get_text(port, "/v1/telemetry") {
+                        if let Ok(tel_val) = serde_json::from_str::<Value>(&tel_txt) {
+                            if let Some(mut model) = parse_strata_telemetry(&tel_val) {
+                                let needs_slots = model.state != "sleeping"
+                                    && tel_val
+                                        .get("work")
+                                        .and_then(|w| w.get("slots"))
+                                        .and_then(|s| s.as_array())
+                                        .map(|a| a.is_empty())
+                                        .unwrap_or(true);
+                                if needs_slots {
+                                    if let Some(slots_txt) = self.http_get_text(port, "/slots") {
+                                        if let Ok(slots_val) = serde_json::from_str::<Value>(&slots_txt) {
+                                            apply_strata_slots(&mut model, &slots_val);
+                                        }
+                                    }
+                                }
+                                let active_key = format!("strata:{}", if model.name.is_empty() { port.to_string() } else { model.name.clone() });
+                                self.speed.retain(|k, _| !k.starts_with("strata:") || k == &active_key);
+                                let tracker = self.speed.entry(active_key).or_default();
+                                update_strata_speed(tracker, &tel_val, &mut model, Instant::now());
+                                return vec![model];
+                            }
+                        }
+                    }
+                    let data = self.cached_json(rt, port, "/v1/models", pids);
+                    let mut models = parse_strata_models(data.as_ref());
+                    if let Some(m) = models.iter_mut().find(|m| m.state == "loaded") {
+                        if let Some(slots_txt) = self.http_get_text(port, "/slots") {
+                            if let Ok(slots_val) = serde_json::from_str::<Value>(&slots_txt) {
+                                apply_strata_slots(m, &slots_val);
+                            }
+                        }
+                    }
+                    if !models.is_empty() {
+                        return models;
+                    }
+                }
+                if let Some(name) = strata_model_from_cmdline(procs) {
+                    vec![ModelInfo {
+                        name,
+                        state: "loaded".to_string(),
+                        ..Default::default()
+                    }]
+                } else {
+                    self.speed.retain(|k, _| !k.starts_with("strata:"));
+                    Vec::new()
+                }
+            }
         }
     }
 
@@ -659,6 +749,14 @@ impl Collector {
         map.insert(
             RuntimeId::Vllm,
             which_any(&["vllm", "vllm.exe"]).is_some(),
+        );
+        // Never check `strata` on PATH: it can be an unrelated file manager.
+        map.insert(
+            RuntimeId::Strata,
+            local_app_data_exists("Strata/components")
+                || local_app_data_exists("Strata/terminal")
+                || local_app_data_exists("Strata/install")
+                || home_path_exists(".strata"),
         );
         self.installed_cache = Some((now, map.clone()));
         map
@@ -728,6 +826,137 @@ pub fn classify_process(name: &str, exe_lower: &str, cmd: &[String]) -> Option<R
         return Some(RuntimeId::Vllm);
     }
 
+    // Strata engine binaries (`strata`, `strata-hy4`, `strata-ling32`, ...).
+    // Require `--serve` or its components directory to avoid matching unrelated `strata` tools.
+    if stem == "strata" || stem.starts_with("strata-") {
+        if cmd.iter().any(|a| a == "--serve")
+            || exe_lower.contains("\\strata\\components\\")
+            || exe_lower.contains("/strata/components/")
+        {
+            return Some(RuntimeId::Strata);
+        }
+    }
+
+    // Strata HTTP server (`python -m serve.server` or `serve/server.py`).
+    // Require explicit Strata evidence (path or argument), never a bare `--engine` flag.
+    if stem.starts_with("python") && is_strata_server_cmd(cmd) {
+        if cmd_joined.contains("strata")
+            || exe_lower.contains("\\strata\\")
+            || exe_lower.contains("/strata/")
+        {
+            return Some(RuntimeId::Strata);
+        }
+    }
+
+    None
+}
+
+fn is_strata_server_cmd(cmd: &[String]) -> bool {
+    let mut iter = cmd.iter();
+    while let Some(arg) = iter.next() {
+        if arg == "-m" {
+            if let Some(next) = iter.next() {
+                if next == "serve.server" {
+                    return true;
+                }
+            }
+        } else if arg.ends_with("serve/server.py") || arg.ends_with("serve\\server.py") {
+            return true;
+        }
+    }
+    false
+}
+
+fn strata_port_from_cmdline(procs: &[ProcEntry]) -> Option<u16> {
+    fn find<'a>(iter: impl Iterator<Item = &'a ProcEntry>) -> Option<u16> {
+        let mut found = None;
+        for p in iter {
+            let mut it = p.cmd.iter();
+            while let Some(arg) = it.next() {
+                if arg == "--port" {
+                    if let Some(val) = it.next() {
+                        if let Ok(port) = val.parse::<u16>() {
+                            if port > 0 {
+                                found = Some(port);
+                            }
+                        }
+                    }
+                } else if let Some(val) = arg.strip_prefix("--port=") {
+                    if let Ok(port) = val.parse::<u16>() {
+                        if port > 0 {
+                            found = Some(port);
+                        }
+                    }
+                }
+            }
+            if found.is_some() {
+                return found;
+            }
+        }
+        None
+    }
+    find(procs.iter().filter(|p| is_strata_server_cmd(&p.cmd)))
+        .or_else(|| find(procs.iter()))
+}
+
+fn strata_model_from_cmdline(procs: &[ProcEntry]) -> Option<String> {
+    let engines: Vec<&ProcEntry> = procs
+        .iter()
+        .filter(|p| {
+            let Some(first) = p.cmd.first() else {
+                return false;
+            };
+            let base = first
+                .rsplit(['/', '\\'])
+                .next()
+                .unwrap_or(first)
+                .to_ascii_lowercase();
+            let stem = base.strip_suffix(".exe").unwrap_or(&base);
+            stem == "strata" || stem.starts_with("strata-")
+        })
+        .collect();
+    if engines.is_empty() {
+        return None;
+    }
+    for p in procs {
+        let mut it = p.cmd.iter();
+        while let Some(arg) = it.next() {
+            let raw = if arg == "--config" {
+                it.next().map(|s| s.as_str())
+            } else {
+                arg.strip_prefix("--config=")
+            };
+            if let Some(val) = raw {
+                let base = val.rsplit(['/', '\\']).next().unwrap_or(val);
+                let trimmed = base
+                    .strip_prefix("strata-")
+                    .unwrap_or(base)
+                    .trim_end_matches(".json");
+                if !trimmed.is_empty() {
+                    return Some(trimmed.to_string());
+                }
+            }
+        }
+    }
+    // Only scan engine processes for -m/--model so Python's `-m serve.server` is never mistaken for a model.
+    for p in engines {
+        let mut iter = p.cmd.iter();
+        while let Some(arg) = iter.next() {
+            if arg == "-m" || arg == "--model" || arg == "-hf" || arg == "--hf-repo" {
+                if let Some(val) = iter.next() {
+                    let base = val
+                        .rsplit(['/', '\\'])
+                        .next()
+                        .unwrap_or(val)
+                        .trim_end_matches(".gguf")
+                        .to_string();
+                    if !base.is_empty() {
+                        return Some(base);
+                    }
+                }
+            }
+        }
+    }
     None
 }
 
@@ -1036,6 +1265,252 @@ fn which_any(names: &[&str]) -> Option<PathBuf> {
     None
 }
 
+fn parse_strata_telemetry(val: &Value) -> Option<ModelInfo> {
+    let model = val.get("model")?.as_object()?;
+    let name = model
+        .get("id")
+        .and_then(|s| s.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let loaded = model.get("loaded").and_then(|b| b.as_bool());
+    let state = if loaded == Some(false) {
+        "sleeping".to_string()
+    } else {
+        "loaded".to_string()
+    };
+    if name.is_empty() && state != "loaded" {
+        return None;
+    }
+    let context_total = model.get("context").and_then(|n| n.as_u64());
+    let work = val.get("work").and_then(|w| w.as_object());
+    let rates = val.get("rates").and_then(|r| r.as_object());
+    let mut context_used = None;
+    let mut generating = false;
+
+    if loaded != Some(false) {
+        if let Some(slots) = work
+            .and_then(|w| w.get("slots"))
+            .and_then(|s| s.as_array())
+        {
+            if !slots.is_empty() {
+                let mut active_max: Option<u64> = None;
+                let mut idle_max: Option<u64> = None;
+                for slot in slots.iter().take(64) {
+                    let s_state = slot.get("state").and_then(|s| s.as_str()).unwrap_or("");
+                    if s_state == "reading" || s_state == "decoding" {
+                        generating = true;
+                        let used = slot
+                            .get("prompt_tokens")
+                            .and_then(|n| n.as_u64())
+                            .unwrap_or(0)
+                            .saturating_add(
+                                slot.get("generated").and_then(|n| n.as_u64()).unwrap_or(0),
+                            );
+                        active_max = Some(active_max.map_or(used, |p| p.max(used)));
+                    } else {
+                        let held = slot
+                            .get("held_tokens")
+                            .and_then(|n| n.as_u64())
+                            .unwrap_or(0);
+                        idle_max = Some(idle_max.map_or(held, |p| p.max(held)));
+                    }
+                }
+                context_used = active_max.or(idle_max);
+            }
+        }
+        if work
+            .and_then(|w| w.get("active"))
+            .and_then(|n| n.as_u64())
+            .unwrap_or(0)
+            > 0
+        {
+            generating = true;
+        }
+        if let Some(tps) = rates
+            .and_then(|r| r.get("answer_tok_s"))
+            .and_then(|v| v.as_f64())
+        {
+            if tps.is_finite() && tps > 0.0 && tps <= 1_000_000.0 {
+                generating = true;
+            }
+        }
+        if let (Some(used), Some(total)) = (context_used, context_total) {
+            context_used = Some(used.min(total));
+        }
+    }
+
+    Some(ModelInfo {
+        name,
+        state,
+        context_total,
+        context_used,
+        generating,
+        ..Default::default()
+    })
+}
+
+fn apply_strata_slots(model: &mut ModelInfo, val: &Value) {
+    let Some(arr) = val.as_array() else { return };
+    if arr.is_empty() {
+        return;
+    }
+    let mut best_used: Option<u64> = None;
+    let mut best_ctx: Option<u64> = None;
+    let mut generating = false;
+    for slot in arr.iter().take(64) {
+        if let Some(used) = slot.get("n_prompt_tokens").and_then(|n| n.as_u64()) {
+            best_used = Some(best_used.map_or(used, |p| p.max(used)));
+        }
+        if let Some(ctx) = slot.get("n_ctx").and_then(|n| n.as_u64()) {
+            if ctx > 0 {
+                best_ctx = Some(best_ctx.map_or(ctx, |p| p.max(ctx)));
+            }
+        }
+        if slot
+            .get("is_processing")
+            .and_then(|b| b.as_bool())
+            .unwrap_or(false)
+        {
+            generating = true;
+        }
+    }
+    if model.context_total.is_none() {
+        model.context_total = best_ctx;
+    }
+    if let Some(used) = best_used {
+        model.context_used = Some(model.context_total.map_or(used, |t| used.min(t)));
+    }
+    if generating {
+        model.generating = true;
+    }
+}
+
+fn update_strata_speed(tracker: &mut SpeedTracker, val: &Value, model: &mut ModelInfo, now: Instant) {
+    let inst_id = val
+        .get("instance")
+        .and_then(|i| i.get("id"))
+        .and_then(|s| s.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    if let Some(ref id) = inst_id {
+        if tracker.instance_id.as_deref().is_some() && tracker.instance_id.as_deref() != Some(id.as_str()) {
+            tracker.reset();
+        }
+        tracker.instance_id = Some(id.clone());
+    }
+
+    if let Some(recent) = val.get("recent").and_then(|r| r.as_array()) {
+        for row in recent.iter().take(50).rev() {
+            let out_toks = row.get("output_tokens").and_then(|n| n.as_u64()).unwrap_or(0);
+            let dec_ms = row.get("decode_ms").and_then(|n| n.as_f64()).unwrap_or(0.0);
+            if out_toks == 0 || !dec_ms.is_finite() || !(0.001..=86_400_000.0).contains(&dec_ms) {
+                continue;
+            }
+            let tps = out_toks as f64 / (dec_ms / 1000.0);
+            let key = if let Some(rid) = row.get("id").and_then(|s| s.as_str()).filter(|s| !s.is_empty()) {
+                format!("id:{rid}")
+            } else {
+                let ts = row.get("time").and_then(|n| n.as_f64()).unwrap_or(0.0);
+                format!("row:{ts}:{out_toks}:{}", dec_ms.round())
+            };
+            tracker.observe_recent(key, tps);
+        }
+    }
+
+    let rates = val.get("rates").and_then(|r| r.as_object());
+    let ans_rate = rates
+        .and_then(|r| r.get("answer_tok_s"))
+        .and_then(|v| v.as_f64())
+        .filter(|v| v.is_finite() && *v > 0.0 && *v <= 1_000_000.0);
+    let counter = rates
+        .and_then(|r| r.get("output_tokens_server_counter"))
+        .and_then(|n| n.as_f64())
+        .filter(|v| v.is_finite() && *v >= 0.0);
+
+    if let (Some(prev), Some(cur)) = (tracker.last_tokens, counter) {
+        if cur < prev {
+            tracker.reset();
+        }
+    }
+    tracker.live_tps = None;
+    if model.generating {
+        if let Some(tps) = ans_rate {
+            tracker.live_tps = Some(tps);
+        } else if let (Some(prev_tok), Some(prev_t), Some(cur)) =
+            (tracker.last_tokens, tracker.last_time, counter)
+        {
+            let dt = now.duration_since(prev_t).as_secs_f64();
+            if dt > 0.001 && cur > prev_tok {
+                let derived = (cur - prev_tok) / dt;
+                if derived.is_finite() && derived > 0.0 && derived <= 1_000_000.0 {
+                    tracker.live_tps = Some(derived);
+                }
+            }
+        }
+    }
+    if let Some(cur) = counter {
+        tracker.last_tokens = Some(cur);
+        tracker.last_time = Some(now);
+    }
+    model.speed = tracker.report();
+}
+
+fn parse_strata_models(val: Option<&Value>) -> Vec<ModelInfo> {
+    let Some(v) = val else { return Vec::new() };
+    let Some(arr) = v.get("data").and_then(|m| m.as_array()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in arr {
+        if item.get("alias_of").is_some_and(|v| !v.is_null()) {
+            continue;
+        }
+        if let Some(outs) = item
+            .get("architecture")
+            .and_then(|a| a.get("output_modalities"))
+            .and_then(|m| m.as_array())
+        {
+            let has_image = outs.iter().any(|x| x.as_str() == Some("image"));
+            let has_text = outs.iter().any(|x| x.as_str() == Some("text"));
+            if has_image && !has_text {
+                continue;
+            }
+        }
+        let id = item.get("id").and_then(|s| s.as_str()).unwrap_or("").trim();
+        if id.is_empty() {
+            continue;
+        }
+        let state = match item
+            .get("status")
+            .and_then(|s| s.get("value"))
+            .and_then(|s| s.as_str())
+        {
+            Some("unloaded") => "sleeping".to_string(),
+            _ => "loaded".to_string(),
+        };
+        let ctx_total = item
+            .get("limit")
+            .and_then(|l| l.get("context"))
+            .and_then(|n| n.as_u64())
+            .or_else(|| {
+                item.get("meta")
+                    .and_then(|m| m.get("n_ctx"))
+                    .and_then(|n| n.as_u64())
+            });
+        out.push(ModelInfo {
+            name: id.to_string(),
+            state,
+            context_total: ctx_total,
+            ..Default::default()
+        });
+        if out.len() >= 8 {
+            break;
+        }
+    }
+    out
+}
+
 fn local_app_data(rel: &str) -> Option<PathBuf> {
     let base = dirs::data_local_dir()?;
     let p = base.join(rel);
@@ -1046,6 +1521,14 @@ fn home_path(rel: &str) -> Option<PathBuf> {
     let base = dirs::home_dir()?;
     let p = base.join(rel);
     p.is_file().then_some(p)
+}
+
+fn local_app_data_exists(rel: &str) -> bool {
+    dirs::data_local_dir().is_some_and(|base| base.join(rel).exists())
+}
+
+fn home_path_exists(rel: &str) -> bool {
+    dirs::home_dir().is_some_and(|base| base.join(rel).exists())
 }
 
 fn new_hidden_command(program: &str) -> Command {
@@ -1120,7 +1603,7 @@ pub fn free_gpu_memory() -> FreeResult {
         }
     }
 
-    // 3. Stop standalone llama-server / vllm processes.
+    // 3. Unload/stop standalone llama-server, vLLM, and Strata processes.
     let mut sys = System::new_with_specifics(
         RefreshKind::nothing().with_processes(
             ProcessRefreshKind::nothing()
@@ -1129,6 +1612,58 @@ pub fn free_gpu_memory() -> FreeResult {
         ),
     );
     sys.refresh_processes(ProcessesToUpdate::All, true);
+    let mut strata_procs_snapshot: Vec<ProcEntry> = Vec::new();
+    let mut llama_procs_snapshot: Vec<ProcEntry> = Vec::new();
+    for proc_ in sys.processes().values() {
+        let name = proc_.name().to_string_lossy().to_string();
+        let exe_lower = proc_
+            .exe()
+            .map(|p| p.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+        let cmd: Vec<String> = proc_
+            .cmd()
+            .iter()
+            .map(|s| s.to_string_lossy().to_string())
+            .collect();
+        match classify_process(&name, &exe_lower, &cmd) {
+            Some(RuntimeId::Strata) => {
+                strata_procs_snapshot.push(ProcEntry {
+                    pid: proc_.pid().as_u32(),
+                    cmd,
+                    cpu: 0.0,
+                    memory: 0,
+                });
+            }
+            Some(RuntimeId::LlamaCpp) => {
+                llama_procs_snapshot.push(ProcEntry {
+                    pid: proc_.pid().as_u32(),
+                    cmd,
+                    cpu: 0.0,
+                    memory: 0,
+                });
+            }
+            _ => {}
+        }
+    }
+    let mut stopped_strata = false;
+    let has_strata_server = strata_procs_snapshot
+        .iter()
+        .any(|p| is_strata_server_cmd(&p.cmd));
+    if has_strata_server {
+        let port = strata_port_from_cmdline(&strata_procs_snapshot)
+            .unwrap_or(RuntimeId::Strata.default_port());
+        let llama_port = if llama_procs_snapshot.is_empty() {
+            None
+        } else {
+            Some(port_from_cmdline(&llama_procs_snapshot).unwrap_or(RuntimeId::LlamaCpp.default_port()))
+        };
+        if llama_port != Some(port) {
+            let unload_url = format!("http://127.0.0.1:{port}/v1/unload");
+            if agent.post(&unload_url).send_string("{}").is_ok() {
+                stopped_strata = true;
+            }
+        }
+    }
     let mut stopped_llama = false;
     let mut stopped_vllm = false;
     for proc_ in sys.processes().values() {
@@ -1153,6 +1688,11 @@ pub fn free_gpu_memory() -> FreeResult {
                     stopped_vllm = true;
                 }
             }
+            Some(RuntimeId::Strata) => {
+                if proc_.kill() {
+                    stopped_strata = true;
+                }
+            }
             _ => {}
         }
     }
@@ -1161,6 +1701,11 @@ pub fn free_gpu_memory() -> FreeResult {
     }
     if stopped_vllm {
         freed.push("vLLM".to_string());
+    }
+    if stopped_strata {
+        freed.push("Strata".to_string());
+    } else if !strata_procs_snapshot.is_empty() {
+        failed.push("Strata".to_string());
     }
 
     FreeResult { freed, failed }
@@ -1213,5 +1758,163 @@ mod tests {
         assert_eq!(models[0].name, "qwen3:8b");
         assert_eq!(models[0].vram, Some(5_368_709_120));
         assert_eq!(models[0].context_total, Some(32768));
+    }
+
+    #[test]
+    fn classifies_strata_and_rejects_unrelated_binary() {
+        assert_eq!(
+            classify_process("strata.exe", r"c:\tools\strata.exe", &["strata.exe".into()]),
+            None
+        );
+        assert_eq!(
+            classify_process(
+                "strata.exe",
+                r"c:\users\uwe\appdata\local\strata\components\strata-engine\strata.exe",
+                &["strata.exe".into(), "--serve".into()],
+            ),
+            Some(RuntimeId::Strata)
+        );
+        assert_eq!(
+            classify_process(
+                "strata-hy4.exe",
+                r"c:\opt\strata-hy4.exe",
+                &["strata-hy4.exe".into(), "--serve".into()],
+            ),
+            Some(RuntimeId::Strata)
+        );
+        assert_eq!(
+            classify_process(
+                "python.exe",
+                r"c:\users\uwe\appdata\local\strata\terminal\0.2.38\python.exe",
+                &[
+                    "python.exe".into(),
+                    "-m".into(),
+                    "serve.server".into(),
+                    "--engine".into(),
+                    "strata".into(),
+                    "--port".into(),
+                    "8082".into(),
+                ],
+            ),
+            Some(RuntimeId::Strata)
+        );
+    }
+
+    #[test]
+    fn parses_strata_telemetry_and_slots_and_legacy_models() {
+        let tel: Value = serde_json::json!({
+            "instance": {"id": "s-1"},
+            "model": {"id": "qwen3.8-flash-next-q2_0", "loaded": true, "context": 65536},
+            "work": {
+                "active": 1,
+                "slots": [
+                    {"slot": 0, "state": "decoding", "prompt_tokens": 1200, "generated": 300}
+                ]
+            },
+            "rates": {"answer_tok_s": 88.5, "output_tokens_server_counter": 300},
+            "recent": [{"id": "r1", "time": 100, "output_tokens": 100, "decode_ms": 2000.0}]
+        });
+        let mut model = parse_strata_telemetry(&tel).unwrap();
+        assert_eq!(model.name, "qwen3.8-flash-next-q2_0");
+        assert_eq!(model.context_total, Some(65536));
+        assert_eq!(model.context_used, Some(1500));
+        assert!(model.generating);
+
+        let mut tracker = SpeedTracker::default();
+        update_strata_speed(&mut tracker, &tel, &mut model, Instant::now());
+        let speed = model.speed.unwrap();
+        assert_eq!(speed.current, Some(88.5));
+        assert_eq!(speed.avg, Some(50.0));
+
+        let solo_tel: Value = serde_json::json!({
+            "model": {"id": "coder", "loaded": true, "context": 32768},
+            "work": {"active": 0, "slots": []}
+        });
+        let mut solo = parse_strata_telemetry(&solo_tel).unwrap();
+        let slots: Value = serde_json::json!([
+            {"id": 0, "n_ctx": 32768, "is_processing": true, "n_prompt_tokens": 4096}
+        ]);
+        apply_strata_slots(&mut solo, &slots);
+        assert_eq!(solo.context_used, Some(4096));
+        assert!(solo.generating);
+
+        let legacy: Value = serde_json::json!({
+            "data": [
+                {"id": "qwen-main", "limit": {"context": 32768},
+                 "architecture": {"output_modalities": ["text"]}},
+                {"id": "qwen-alias", "alias_of": "qwen-main"},
+                {"id": "qwen-img", "architecture": {"output_modalities": ["image"]}}
+            ]
+        });
+        let parsed = parse_strata_models(Some(&legacy));
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].name, "qwen-main");
+        assert_eq!(parsed[0].context_total, Some(32768));
+    }
+
+    #[test]
+    fn parses_strata_port_from_cmdline() {
+        let procs = vec![
+            ProcEntry {
+                pid: 1,
+                cmd: vec!["strata.exe".into(), "--serve".into(), "-p".into(), "9999".into()],
+                cpu: 0.0,
+                memory: 0,
+            },
+            ProcEntry {
+                pid: 2,
+                cmd: vec![
+                    "python.exe".into(),
+                    "-m".into(),
+                    "serve.server".into(),
+                    "--port".into(),
+                    "8081".into(),
+                    "--port=8083".into(),
+                ],
+                cpu: 0.0,
+                memory: 0,
+            },
+        ];
+        assert_eq!(strata_port_from_cmdline(&procs), Some(8083));
+    }
+
+    #[test]
+    fn strata_rejects_unrelated_engine_flag_and_skips_python_module_flag() {
+        assert_eq!(
+            classify_process(
+                "python.exe",
+                r"c:\python\python.exe",
+                &[
+                    "python.exe".into(),
+                    "-m".into(),
+                    "serve.server".into(),
+                    "--engine".into(),
+                    "other".into(),
+                ],
+            ),
+            None
+        );
+
+        let procs = vec![
+            ProcEntry {
+                pid: 1,
+                cmd: vec![
+                    "python.exe".into(),
+                    "-m".into(),
+                    "serve.server".into(),
+                    "--engine".into(),
+                    "strata".into(),
+                ],
+                cpu: 0.0,
+                memory: 0,
+            },
+            ProcEntry {
+                pid: 2,
+                cmd: vec!["strata.exe".into(), "--serve".into(), "--model".into(), r"c:\m\real.gguf".into()],
+                cpu: 0.0,
+                memory: 0,
+            },
+        ];
+        assert_eq!(strata_model_from_cmdline(&procs), Some("real".to_string()));
     }
 }
