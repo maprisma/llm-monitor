@@ -2,7 +2,7 @@
 
 [package]
 name = "maprisma-llm-monitor-win"
-version = "0.4.3"
+version = "0.4.4"
 edition = "2021"
 license = "MIT"
 description = "Windows desktop and system-tray monitor for local LLMs: GPU memory, context use and runtimes"
