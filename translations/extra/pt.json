@@ -45,5 +45,10 @@
   "Runtime API": "API dos runtimes",
   "Off": "Desativado",
   "Every {0} min": "A cada {0} min",
-  "How often model lists are asked from local servers (and right away when a model loads or unloads). Choose Off to stop all local HTTP requests; GPU, VRAM, CPU and RAM still update.": "Com que frequência as listas de modelos são pedidas aos servidores locais (e logo que um modelo é carregado ou descarregado). Escolha Desativado para parar todas as requisições HTTP locais; GPU, VRAM, CPU e RAM continuam atualizando."
+  "How often model lists are asked from local servers (and right away when a model loads or unloads). Choose Off to stop all local HTTP requests; GPU, VRAM, CPU and RAM still update.": "Com que frequência as listas de modelos são pedidas aos servidores locais (e logo que um modelo é carregado ou descarregado). Escolha Desativado para parar todas as requisições HTTP locais; GPU, VRAM, CPU e RAM continuam atualizando.",
+  "Permanent tray icon": "Ícone permanente na bandeja",
+  "Keep the app icon in the system tray when the window is closed.": "Manter o ícone do aplicativo na área de notificação ao fechar a janela.",
+  "Autostart as tray icon": "Iniciar automaticamente na bandeja",
+  "Start silently in the system tray when signing in to Windows.": "Iniciar silenciosamente na área de notificação ao entrar no Windows.",
+  "Could not update the tray setting.": "Não foi possível atualizar a configuração da bandeja."
 }

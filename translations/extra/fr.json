@@ -45,5 +45,10 @@
   "Runtime API": "API des moteurs",
   "Off": "Désactivé",
   "Every {0} min": "Toutes les {0} min",
-  "How often model lists are asked from local servers (and right away when a model loads or unloads). Choose Off to stop all local HTTP requests; GPU, VRAM, CPU and RAM still update.": "Fréquence à laquelle les listes de modèles sont demandées aux serveurs locaux (et aussitôt qu'un modèle est chargé ou déchargé). Choisissez Désactivé pour stopper toute requête HTTP locale ; GPU, VRAM, CPU et RAM continuent de s'actualiser."
+  "How often model lists are asked from local servers (and right away when a model loads or unloads). Choose Off to stop all local HTTP requests; GPU, VRAM, CPU and RAM still update.": "Fréquence à laquelle les listes de modèles sont demandées aux serveurs locaux (et aussitôt qu'un modèle est chargé ou déchargé). Choisissez Désactivé pour stopper toute requête HTTP locale ; GPU, VRAM, CPU et RAM continuent de s'actualiser.",
+  "Permanent tray icon": "Icône permanente dans la barre d’état",
+  "Keep the app icon in the system tray when the window is closed.": "Conserver l’icône dans la zone de notification à la fermeture de la fenêtre.",
+  "Autostart as tray icon": "Démarrage automatique en barre d’état",
+  "Start silently in the system tray when signing in to Windows.": "Démarrer discrètement dans la zone de notification à l’ouverture de session Windows.",
+  "Could not update the tray setting.": "Impossible de mettre à jour le paramètre de la barre d’état."
 }

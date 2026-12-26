@@ -45,5 +45,10 @@
   "Runtime API": "Runtime API",
   "Off": "Off",
   "Every {0} min": "Every {0} min",
-  "How often model lists are asked from local servers (and right away when a model loads or unloads). Choose Off to stop all local HTTP requests; GPU, VRAM, CPU and RAM still update.": "How often model lists are asked from local servers (and right away when a model loads or unloads). Choose Off to stop all local HTTP requests; GPU, VRAM, CPU and RAM still update."
+  "How often model lists are asked from local servers (and right away when a model loads or unloads). Choose Off to stop all local HTTP requests; GPU, VRAM, CPU and RAM still update.": "How often model lists are asked from local servers (and right away when a model loads or unloads). Choose Off to stop all local HTTP requests; GPU, VRAM, CPU and RAM still update.",
+  "Permanent tray icon": "Permanent tray icon",
+  "Keep the app icon in the system tray when the window is closed.": "Keep the app icon in the system tray when the window is closed.",
+  "Autostart as tray icon": "Autostart as tray icon",
+  "Start silently in the system tray when signing in to Windows.": "Start silently in the system tray when signing in to Windows.",
+  "Could not update the tray setting.": "Could not update the tray setting."
 }

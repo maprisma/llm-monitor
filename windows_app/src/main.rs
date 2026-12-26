@@ -5,6 +5,7 @@ mod gpu_win;
 mod i18n;
 mod model;
 mod tray;
+mod tray_autostart;
 #[cfg(windows)]
 mod tray_theme;
 mod ui;
@@ -22,6 +23,10 @@ use crate::ui::LlmMonitorApp;
 fn main() -> eframe::Result<()> {
     #[cfg(windows)]
     tray_theme::follow_windows();
+    let start_in_tray = std::env::args().any(|a| a == "--tray");
+    if tray_autostart::activate_existing_instance("llm-monitor", start_in_tray) {
+        return Ok(());
+    }
     let config = Config::load();
     set_language(&config.language);
 
@@ -31,6 +36,7 @@ fn main() -> eframe::Result<()> {
             .with_title("Maprisma LLM Monitor")
             .with_inner_size([430.0, 680.0])
             .with_min_inner_size([360.0, 480.0])
+            .with_visible(!start_in_tray)
             .with_icon(Arc::new(IconData {
                 rgba: icon_rgba,
                 width: 32,
@@ -57,6 +63,7 @@ fn main() -> eframe::Result<()> {
                 config,
                 shared_for_app,
                 collector,
+                start_in_tray,
             )))
         }),
     )

@@ -97,6 +97,10 @@ pub struct PrimaryModel {
     pub model: ModelInfo,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -110,6 +114,9 @@ pub struct Config {
     pub skin: String,
     /// Corner radius preset: "default" (12), "small" (6), "round" (14), "square" (0).
     pub corners: String,
+    /// Keep the app icon in the system tray when the window is closed.
+    #[serde(default = "default_true")]
+    pub permanent_tray: bool,
 }
 
 impl Default for Config {
@@ -120,6 +127,7 @@ impl Default for Config {
             api_poll_interval: 60,
             skin: "native".to_string(),
             corners: "default".to_string(),
+            permanent_tray: true,
         }
     }
 }

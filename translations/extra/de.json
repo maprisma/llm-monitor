@@ -45,5 +45,10 @@
   "Runtime API": "Laufzeit-API",
   "Off": "Aus",
   "Every {0} min": "Alle {0} Min.",
-  "How often model lists are asked from local servers (and right away when a model loads or unloads). Choose Off to stop all local HTTP requests; GPU, VRAM, CPU and RAM still update.": "Wie oft Modelllisten von lokalen Servern abgefragt werden (und sofort, wenn ein Modell geladen oder entladen wird). Mit Aus werden alle lokalen HTTP-Anfragen gestoppt; GPU, VRAM, CPU und RAM aktualisieren weiter."
+  "How often model lists are asked from local servers (and right away when a model loads or unloads). Choose Off to stop all local HTTP requests; GPU, VRAM, CPU and RAM still update.": "Wie oft Modelllisten von lokalen Servern abgefragt werden (und sofort, wenn ein Modell geladen oder entladen wird). Mit Aus werden alle lokalen HTTP-Anfragen gestoppt; GPU, VRAM, CPU und RAM aktualisieren weiter.",
+  "Permanent tray icon": "Dauerhaftes Infobereich-Symbol",
+  "Keep the app icon in the system tray when the window is closed.": "App-Symbol beim Schließen des Fensters im Infobereich behalten.",
+  "Autostart as tray icon": "Autostart als Infobereich-Symbol",
+  "Start silently in the system tray when signing in to Windows.": "Bei der Windows-Anmeldung direkt minimiert im Infobereich starten.",
+  "Could not update the tray setting.": "Infobereich-Einstellung konnte nicht geändert werden."
 }

@@ -45,5 +45,10 @@
   "Runtime API": "API środowisk",
   "Off": "Wyłączone",
   "Every {0} min": "Co {0} min",
-  "How often model lists are asked from local servers (and right away when a model loads or unloads). Choose Off to stop all local HTTP requests; GPU, VRAM, CPU and RAM still update.": "Jak często listy modeli są pobierane z lokalnych serwerów (oraz od razu po załadowaniu lub wyładowaniu modelu). Wybierz Wyłączone, aby wstrzymać wszystkie lokalne żądania HTTP; GPU, VRAM, CPU i RAM nadal się aktualizują."
+  "How often model lists are asked from local servers (and right away when a model loads or unloads). Choose Off to stop all local HTTP requests; GPU, VRAM, CPU and RAM still update.": "Jak często listy modeli są pobierane z lokalnych serwerów (oraz od razu po załadowaniu lub wyładowaniu modelu). Wybierz Wyłączone, aby wstrzymać wszystkie lokalne żądania HTTP; GPU, VRAM, CPU i RAM nadal się aktualizują.",
+  "Permanent tray icon": "Stała ikona w zasobniku",
+  "Keep the app icon in the system tray when the window is closed.": "Zachowaj ikonę aplikacji w zasobniku systemowym po zamknięciu okna.",
+  "Autostart as tray icon": "Autostart jako ikona w zasobniku",
+  "Start silently in the system tray when signing in to Windows.": "Uruchamiaj w tle w zasobniku systemowym po zalogowaniu do systemu Windows.",
+  "Could not update the tray setting.": "Nie udało się zaktualizować ustawienia zasobnika."
 }

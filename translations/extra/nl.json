@@ -45,5 +45,10 @@
   "Runtime API": "Runtime-API",
   "Off": "Uit",
   "Every {0} min": "Elke {0} min",
-  "How often model lists are asked from local servers (and right away when a model loads or unloads). Choose Off to stop all local HTTP requests; GPU, VRAM, CPU and RAM still update.": "Hoe vaak modellijsten bij lokale servers worden opgevraagd (en meteen wanneer een model wordt geladen of ontladen). Kies Uit om alle lokale HTTP-verzoeken te stoppen; GPU, VRAM, CPU en RAM blijven bijwerken."
+  "How often model lists are asked from local servers (and right away when a model loads or unloads). Choose Off to stop all local HTTP requests; GPU, VRAM, CPU and RAM still update.": "Hoe vaak modellijsten bij lokale servers worden opgevraagd (en meteen wanneer een model wordt geladen of ontladen). Kies Uit om alle lokale HTTP-verzoeken te stoppen; GPU, VRAM, CPU en RAM blijven bijwerken.",
+  "Permanent tray icon": "Permanent systeemvakpictogram",
+  "Keep the app icon in the system tray when the window is closed.": "Houd het app-pictogram in het systeemvak wanneer het venster wordt gesloten.",
+  "Autostart as tray icon": "Automatisch starten als systeemvakpictogram",
+  "Start silently in the system tray when signing in to Windows.": "Start stil in het systeemvak bij het aanmelden bij Windows.",
+  "Could not update the tray setting.": "Kan de systeemvakinstelling niet bijwerken."
 }
